@@ -32,7 +32,19 @@ keytool -genkeypair -v -keystore release.jks -alias homedroid -keyalg RSA -keysi
 1. Zainstaluj APK i otwórz aplikację. Gdy Magisk zapyta o uprawnienie, wybierz „Przyznaj”. W KernelSU i APatch włącz aplikację na liście superużytkownika w menedżerze.
 2. **Krok 1:** naciśnij „Zainstaluj Homedroida”, a potem „Wyłącz optymalizację”. W Homedroidzie włącz System → Root i zainstaluj moduły Eclipse Mosquitto oraz Home Assistant. Login i hasło brokera są w Mosquitto → Manage; wpisz je w zakładce Konta.
 3. **Krok 2:** w zakładce Bateria podłącz ładowarkę i naciśnij „Testuj przełącznik kernela”. Gdy test znajdzie działający węzeł, włącz strażnika.
-4. **Krok 3:** w zakładce Skaner naciśnij „Skanuj sieć”, uzupełnij konta, a w zakładce Do HA porównaj urządzenia i zapisz pliki.
+4. **Krok 3:** na ekranie Start naciśnij „Skonfiguruj automatycznie”, wklej login i hasło Mosquitto oraz token Home Assistanta i uruchom konfigurację.
+
+## Automatyczna konfiguracja
+
+Jeden przycisk sprawdza Mosquitto i Home Assistanta, skanuje sieć, a potem:
+
+- przełącza gniazdka Tasmota na Mosquitto w telefonie; wcześniej zapisuje kopię ich ustawień,
+- włącza LAN Control w lampach Yeelight, jeśli połączono konto Xiaomi Home (potrzebny jest token lampy),
+- dodaje w Home Assistancie integracje MQTT, Tasmota i Yeelight; token musi należeć do administratora.
+
+Tuya, Xiaomi, Tapo i EZVIZ wymagają zalogowania się w Home Assistancie, więc aplikacja podaje tylko następny krok.
+
+Gdy skan pominie urządzenie, wpisz jego adres w polu „Brakuje urządzenia?”. Aplikacja je doda albo wyjaśni, dlaczego nie odpowiada.
 
 Tryb Dry-Run (ekran Start) symuluje zmiany bez ich wykonywania. Można go też zaproponować z komputera; aplikacja poprosi o potwierdzenie:
 
@@ -55,6 +67,7 @@ Testy automatyczne obejmują wybór i weryfikację APK, logikę strażnika, prot
 - **Węzły jądra.** Lista pochodzi z różnych urządzeń MediaTek i Qualcomm. Nie wiadomo, który działa na Twoim jądrze; po to jest test w aplikacji. Jeśli żaden nie zadziała, użyj gniazdka Tasmota.
 - **Xiaomi.** Logowanie odbywa się na stronie Xiaomi, ale lista urządzeń i tokeny pochodzą z nieoficjalnego API Mi Home. Xiaomi może je zmienić bez zapowiedzi.
 - **EZVIZ, TP-Link, ILIFEHOME.** Nie mają publicznego API do sprawdzenia konta. Aplikacja testuje lokalny obraz RTSP lub obecność w sieci, a dane konta przechowuje do wpisania w HA.
+- **Automatyczna konfiguracja.** Dodawanie integracji używa tego samego API co strona Home Assistanta. Nie jest ono opisane jako publiczne, więc po aktualizacji HA może wymagać poprawki. LAN Control włącza polecenie znane z python-miio; nowsze lampy mogą je odrzucić.
 - **Adresy MAC.** Od Androida 10 odczyt wymaga roota. Bez niego producent części urządzeń pozostanie nieznany.
 
 ## Dane i bezpieczeństwo

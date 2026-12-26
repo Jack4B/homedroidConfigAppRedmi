@@ -5,10 +5,13 @@ import app.homeserver.configurator.core.AppJson
 import app.homeserver.configurator.core.Net
 import app.homeserver.configurator.core.shortMessage
 import app.homeserver.configurator.scan.normalizeMac
+import app.homeserver.configurator.integrations.HaFlow.text
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -22,9 +25,11 @@ import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Path
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -38,6 +43,18 @@ interface HomeAssistantApi {
 
     @GET("api/states")
     suspend fun states(@Header("Authorization") auth: String): Response<ResponseBody>
+
+    @GET("api/config/config_entries/entry")
+    suspend fun entries(@Header("Authorization") auth: String): Response<ResponseBody>
+
+    @POST("api/config/config_entries/flow")
+    suspend fun startFlow(@Header("Authorization") auth: String, @Body body: RequestBody): Response<ResponseBody>
+
+    @POST("api/config/config_entries/flow/{id}")
+    suspend fun continueFlow(@Header("Authorization") auth: String, @Path("id") id: String, @Body body: RequestBody): Response<ResponseBody>
+
+    @DELETE("api/config/config_entries/flow/{id}")
+    suspend fun cancelFlow(@Header("Authorization") auth: String, @Path("id") id: String): Response<ResponseBody>
 
     @POST("api/template")
     suspend fun template(@Header("Authorization") auth: String, @Body body: RequestBody): Response<ResponseBody>
@@ -72,12 +89,79 @@ class HomeAssistantClient(url: String, token: String) {
         return HaSnapshot(parseStates(states), macs, ids)
     }
 
+    suspend fun entries(): List<HaEntry> = parseEntries(text(api.entries(auth)))
+
+    /**
+     * Dodaje integrację tak jak przycisk „Dodaj integrację”. Wymaga tokenu administratora.
+     * Niedokończony formularz jest zamykany, żeby nie wisiał w HA.
+     */
+    suspend fun addIntegration(domain: String, known: Map<String, JsonElement>, menu: List<String> = emptyList()): HaFlowResult {
+        var step = try {
+            json(api.startFlow(auth, body(buildJsonObject { put("handler", domain) })))
+        } catch (e: IOException) {
+            return HaFlowResult.Failed(e.shortMessage())
+        }
+        var open: String? = null
+        try {
+            repeat(MAX_STEPS) {
+                open = step.text("flow_id")
+                val reply = when (step.text("type")) {
+                    "create_entry" -> { open = null; return HaFlowResult.Added }
+                    "abort" -> { open = null; return HaFlow.abort(step.text("reason")) }
+                    "menu" -> HaFlow.menuChoice(step["menu_options"], menu)
+                    "form" -> {
+                        (step["errors"] as? JsonObject)?.values?.firstOrNull()?.let {
+                            return HaFlow.error((it as? JsonPrimitive)?.contentOrNull ?: "unknown")
+                        }
+                        HaFlow.answer(step["data_schema"] as? JsonArray ?: JsonArray(emptyList()), known)
+                    }
+                    else -> null
+                }
+                val id = open
+                if (reply == null || id == null) return HaFlowResult.Failed("Home Assistant pyta o dodatkowe dane; dokończ tam ręcznie")
+                step = json(api.continueFlow(auth, id, body(reply)))
+            }
+            return HaFlowResult.Failed("Home Assistant nie zakończył dodawania")
+        } catch (e: IOException) {
+            return HaFlowResult.Failed(e.shortMessage())
+        } finally {
+            open?.let { id ->
+                withContext(NonCancellable) {
+                    try {
+                        api.cancelFlow(auth, id).body()?.close()
+                    } catch (_: IOException) {
+                        // HA sam porzuci formularz przy restarcie
+                    }
+                }
+            }
+        }
+    }
+
+    private fun body(json: JsonObject): RequestBody = json.toString().toRequestBody("application/json".toMediaType())
+
+    private suspend fun json(response: Response<ResponseBody>): JsonObject = try {
+        AppJson.parseToJsonElement(text(response)) as? JsonObject
+    } catch (_: SerializationException) {
+        null
+    } ?: throw IOException("Home Assistant zwrócił nieczytelną odpowiedź")
+
     private suspend fun text(response: Response<ResponseBody>): String {
+        if (response.code() == 401) throw IOException("Home Assistant odrzucił token albo nie należy on do administratora")
         if (!response.isSuccessful) throw IOException("Home Assistant: HTTP ${response.code()}")
         return withContext(Dispatchers.IO) { response.body()?.string().orEmpty() }
     }
 
     companion object {
+        private const val MAX_STEPS = 6
+
+        fun parseEntries(json: String): List<HaEntry> = try {
+            (AppJson.parseToJsonElement(json) as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { o ->
+                HaEntry(o.text("domain") ?: return@mapNotNull null, o.text("title").orEmpty(), o.text("state").orEmpty())
+            }
+        } catch (_: SerializationException) {
+            throw IOException("Home Assistant zwrócił nieczytelną listę integracji")
+        }
+
         private const val REGISTRY_TEMPLATE =
             "{% for d in states | map(attribute='entity_id') | map('device_id') | reject('none') | unique %}" +
                 "{% for c in device_attr(d,'connections') or [] %}C|{{ c[1] }}\n{% endfor %}" +

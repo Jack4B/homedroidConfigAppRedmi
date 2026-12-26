@@ -45,6 +45,17 @@ object Net {
         }
     }
 
+    /** Trzy próby z rosnącym czasem: uśpione ESP8266 potrafi odpowiedzieć dopiero po sekundzie. */
+    suspend fun isPortOpenPatient(host: String, port: Int): Boolean =
+        listOf(800, 1_500, 3_000).any { isPortOpen(host, port, it) }
+
+    /** Przyjmuje `118`, `.118`, pełny adres albo wklejony link; brakującą część bierze z adresu telefonu. */
+    fun completeAddress(input: String, phone: String): String? {
+        val text = input.trim().substringAfter("://").substringBefore('/').substringBefore(':').trim('.')
+        val full = if (text.isNotEmpty() && '.' !in text) "${phone.substringBeforeLast('.')}.$text" else text
+        return full.takeIf(::isValidIpv4)
+    }
+
     suspend fun isReachable(host: String): Boolean = withContext(Dispatchers.IO) {
         try {
             java.net.InetAddress.getByName(host).isReachable(1_500)
@@ -108,4 +119,4 @@ suspend fun OkHttpClient.fetchText(request: Request): HttpText = withContext(Dis
     newCall(request).await().use { HttpText(it.code, it.body?.string().orEmpty()) }
 }
 
-fun Throwable.shortMessage(): String = Redactor.clean(message?.take(160) ?: javaClass.simpleName)
+fun Throwable.shortMessage(limit: Int = 160): String = Redactor.clean(message?.take(limit) ?: javaClass.simpleName)

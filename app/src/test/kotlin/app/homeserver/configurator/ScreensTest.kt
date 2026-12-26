@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import app.homeserver.configurator.data.BatterySample
@@ -100,6 +101,31 @@ class ScreensTest {
         shot("devices")
         rule.onNodeWithText("Gniazdko pralka").performClick()
         rule.onNodeWithText("Skonfiguruj MQTT Tasmota").assertIsDisplayed()
+    }
+
+    @Test fun `setup keeps going when a step fails`() {
+        // Broker na zamkniętym porcie, HA bez odpowiedzi, telefon bez Wi-Fi: każdy krok ma wyjaśnienie, nic się nie wywraca.
+        container.accounts.save(Account.MQTT, mapOf("port" to "1", "user" to "dom", "password" to "hasloTestowe"))
+        container.accounts.save(Account.HA, mapOf("url" to "http://127.0.0.1:1", "token" to "tokenTestowy"))
+        runBlocking { container.db.devices().upsert(listOf(device("p", Ecosystem.TASMOTA, "Pralka"), device("g", Ecosystem.TUYA, "Lampka"))) }
+        open(Routes.DASHBOARD)
+        rule.onNodeWithText("Skonfiguruj automatycznie").performClick()
+        rule.onNodeWithText("Automatyczna konfiguracja").assertIsDisplayed()
+        shot("setup")
+        scrollTo("3. Reszta sama")
+        shot("setup-run")
+        rule.onNodeWithText("Skonfiguruj wszystko").performScrollTo().performClick()
+        rule.waitUntil("koniec konfiguracji, a jest ${container.autoSetup.state.value}", 20_000) {
+            container.autoSetup.state.value.let { !it.running && it.steps.isNotEmpty() }
+        }
+        val steps = container.autoSetup.state.value.steps.associateBy { it.title }
+        assertTrue(steps.getValue("Mosquitto").ok == false)
+        assertTrue(steps.getValue("Skan sieci").text.contains("Wi-Fi"))
+        assertTrue(steps.getValue("Gniazdka Tasmota").text.contains("Mosquitto"))
+        assertTrue(steps.getValue("Gosund/Tuya: 1").text.contains("Tuya Smart"))
+        scrollTo("Popraw to")
+        shot("setup2")
+        scrollTo("Sprawdź i dodaj")
     }
 
     @Test fun `accounts list opens`() {

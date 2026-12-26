@@ -201,7 +201,7 @@ private fun ServiceRows(services: Services) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -> Unit) {
+fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -> Unit, openSetup: () -> Unit) {
     val homedroid by vm.homedroid.collectAsStateWithLifecycle()
     val services by vm.services.collectAsStateWithLifecycle()
     val root by vm.root.collectAsStateWithLifecycle()
@@ -214,6 +214,12 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
         onPauseOrDispose { }
     }
     Page("Serwer domowy") {
+        item {
+            Section("Urządzenia w Home Assistancie") {
+                Note("Podaj hasło Mosquitto i token HA, a resztę aplikacja zrobi sama.")
+                Button(onClick = openSetup, modifier = Modifier.fillMaxWidth()) { Text("Skonfiguruj automatycznie") }
+            }
+        }
         item {
             Section("Homedroid") {
                 HomedroidInstall(homedroid, vm)

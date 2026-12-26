@@ -218,11 +218,11 @@ object OnboardingReport {
     fun nextStep(eco: Ecosystem): String = when (eco) {
         Ecosystem.TASMOTA -> "Dalej: skonfiguruj MQTT w aplikacji, potem dodaj w HA integracje MQTT i Tasmota."
         Ecosystem.YEELIGHT -> "Dalej: włącz „LAN Control” w aplikacji Yeelight; HA wykryje lampy albo wczyta je z pakietu YAML."
-        Ecosystem.TUYA -> "Dalej: przetestuj konto Gosund / Tuya, aby pobrać local_key, i dodaj urządzenia w Tuya Local lub LocalTuya."
+        Ecosystem.TUYA -> "Dalej: w HA dodaj integrację Tuya i zeskanuj kod QR aplikacją Tuya Smart lub Smart Life. Urządzenia z aplikacji Gosund najpierw przenieś do jednej z nich. Do sterowania bez chmury służy Tuya Local z kluczem local_key."
         Ecosystem.TAPO -> "Dalej: dodaj integrację TP-Link Smart Home. Do podglądu na telefonie wybierz strumień /stream2."
         Ecosystem.EZVIZ -> "Dalej: dodaj integrację EZVIZ (chmura) lub Generic Camera z lokalnym adresem RTSP."
         Ecosystem.XIAOMI -> "Dalej: zainstaluj z HACS integrację Xiaomi Miot Auto i zaloguj się kontem Xiaomi."
-        Ecosystem.ILIFE -> "Dalej: jeśli robot jest w Smart Life, użyj Tuya lub LocalTuya; w przeciwnym razie szukaj modelu w HACS."
+        Ecosystem.ILIFE -> "Dalej: robota z ILIFE Clean przenieś do Tuya Smart i dodaj w HA integrację Tuya. Dla ILIFEHOME jest nieoficjalny dodatek ha-ilife."
         Ecosystem.UNKNOWN -> "Dalej: otwórz urządzenie w aplikacji i ręcznie wskaż ekosystem."
     }
 }

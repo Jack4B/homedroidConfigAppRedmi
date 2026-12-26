@@ -44,6 +44,8 @@ import app.homeserver.configurator.ui.screens.DevicesViewModel
 import app.homeserver.configurator.ui.screens.HomeViewModel
 import app.homeserver.configurator.ui.screens.OnboardingScreen
 import app.homeserver.configurator.ui.screens.OnboardingViewModel
+import app.homeserver.configurator.ui.screens.SetupScreen
+import app.homeserver.configurator.ui.screens.SetupViewModel
 import app.homeserver.configurator.ui.screens.WizardScreen
 import app.homeserver.configurator.ui.screens.XiaomiLoginScreen
 
@@ -56,6 +58,7 @@ object Routes {
     const val XIAOMI = "xiaomi-login"
     const val ONBOARDING = "onboarding"
     const val BATTERY = "battery"
+    const val SETUP = "setup"
 }
 
 @Composable
@@ -113,6 +116,7 @@ fun AppRoot(container: AppContainer, start: String? = null) {
                         containerViewModel(container) { HomeViewModel(it) },
                         openWizard = { nav.navigate(Routes.WIZARD) },
                         openBattery = { tab(Routes.BATTERY) },
+                        openSetup = { nav.navigate(Routes.SETUP) },
                     )
                 }
                 composable(Routes.DEVICES) { DevicesScreen(containerViewModel(container) { DevicesViewModel(it) }) }
@@ -131,7 +135,8 @@ fun AppRoot(container: AppContainer, start: String? = null) {
                 composable(Routes.XIAOMI) {
                     XiaomiLoginScreen(containerViewModel(container) { AccountsViewModel(it) }) { nav.popBackStack() }
                 }
-                composable(Routes.ONBOARDING) { OnboardingScreen(containerViewModel(container) { OnboardingViewModel(it) }) }
+                composable(Routes.ONBOARDING) { OnboardingScreen(containerViewModel(container) { OnboardingViewModel(it) }) { nav.navigate(Routes.SETUP) } }
+                composable(Routes.SETUP) { SetupScreen(containerViewModel(container) { SetupViewModel(it) }) { nav.popBackStack() } }
                 composable(Routes.BATTERY) { BatteryScreen(containerViewModel(container) { BatteryViewModel(it) }) }
             }
         }

@@ -98,7 +98,7 @@ enum class Account(val key: String, val label: String, val help: String, val fie
     ),
     YEELIGHT(
         "yeelight", "Yeelight",
-        "Sterowanie jest lokalne i nie wymaga konta. W aplikacji Yeelight włącz dla każdej lampy „LAN Control” (Sterowanie LAN).",
+        "Sterowanie jest lokalne i nie wymaga konta. Każda lampa musi mieć włączone „LAN Control”. Gdy połączysz konto Xiaomi Home, włączysz je przyciskiem w Skanerze. Ręcznie: aplikacja Yeelight → lampa → ikona w prawym dolnym rogu → LAN Control.",
         listOf(AccountField("ip", "Adres IP lampy do testu", hint = "Puste = pierwsza lampa ze skanu")),
     );
 

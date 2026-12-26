@@ -31,9 +31,21 @@ data class TasmotaStatus(
     val power: Boolean?,
     val mqttHost: String?,
     val mqttPort: Int?,
+    val mqttUser: String? = null,
+    /** Liczba udanych połączeń z brokerem od startu gniazdka. */
+    val mqttConnections: Int? = null,
     /** Urządzenie jest Tasmotą, ale wymaga hasła WWW. */
     val locked: Boolean = false,
-)
+) {
+    fun usesBroker(mqtt: MqttSettings): Boolean =
+        mqttHost == mqtt.host && mqttPort == mqtt.port && mqttUser == mqtt.user && (mqttConnections ?: 0) > 0
+
+    companion object {
+        /** Wiadomo, że to Tasmota, ale nie podała szczegółów. */
+        val BARE = TasmotaStatus(null, null, null, null, null, null, null, null)
+        val LOCKED = BARE.copy(locked = true)
+    }
+}
 
 object TasmotaCommands {
     /**
@@ -63,24 +75,28 @@ object TasmotaCommands {
 }
 
 object TasmotaParser {
-    fun status(json: String): TasmotaStatus? {
-        val root = try {
-            AppJson.parseToJsonElement(json) as? JsonObject
-        } catch (_: SerializationException) {
-            null
-        } ?: return null
-        if (root["WARNING"] != null && json.contains("user=", ignoreCase = true)) {
-            return TasmotaStatus(null, null, null, null, null, null, null, null, locked = true)
+    fun status(json: String): TasmotaStatus? = parse(json)?.let(::status)
+
+    fun parse(json: String): JsonObject? = try {
+        AppJson.parseToJsonElement(json) as? JsonObject
+    } catch (_: SerializationException) {
+        null
+    }
+
+    fun status(root: JsonObject): TasmotaStatus? {
+        root.text("WARNING")?.let { warning ->
+            return if (warning.contains("user=", ignoreCase = true)) TasmotaStatus.LOCKED else TasmotaStatus.BARE
         }
-        val status = root["Status"] as? JsonObject ?: return null
+        if (root.keys.none { it.startsWith("Status") }) return null
+        val status = root["Status"] as? JsonObject
         val net = root["StatusNET"] as? JsonObject
         val fw = root["StatusFWR"] as? JsonObject
         val mqtt = root["StatusMQT"] as? JsonObject
         val sts = root["StatusSTS"] as? JsonObject
-        val friendly = (status["FriendlyName"] as? JsonArray)?.firstOrNull() as? JsonPrimitive
+        val friendly = (status?.get("FriendlyName") as? JsonArray)?.firstOrNull() as? JsonPrimitive
         val power = sts?.text("POWER") ?: sts?.text("POWER1")
         return TasmotaStatus(
-            name = (status.text("DeviceName") ?: friendly?.contentOrNull)?.takeIf { it.isNotBlank() },
+            name = (status?.text("DeviceName") ?: friendly?.contentOrNull)?.takeIf { it.isNotBlank() },
             hostname = net?.text("Hostname"),
             mac = net?.text("Mac"),
             version = fw?.text("Version"),
@@ -88,6 +104,8 @@ object TasmotaParser {
             power = power?.let { it.equals("ON", ignoreCase = true) },
             mqttHost = mqtt?.text("MqttHost"),
             mqttPort = mqtt?.text("MqttPort")?.toIntOrNull(),
+            mqttUser = mqtt?.text("MqttUser"),
+            mqttConnections = mqtt?.text("MqttCount")?.toIntOrNull(),
         )
     }
 
@@ -108,6 +126,13 @@ class TasmotaClient(private val secrets: SecretStore) {
         return HttpUrl.Builder().scheme("http").host(host).port(ip.substringAfter(':', "80").toInt())
     }
 
+    /**
+     * Nowsze wersje (`SetOption128 0`) odrzucają polecenia bez nagłówka Referer z adresem gniazdka.
+     * To ochrona przed cudzymi stronami w przeglądarce, a nie hasło: to nadal jest wymagane.
+     */
+    private fun request(ip: String, url: HttpUrl): Request.Builder =
+        Request.Builder().url(url).header("Referer", "http://${ip.substringBefore(':')}/")
+
     private suspend fun command(ip: String, cmnd: String, attempts: Int = 2): HttpText {
         val url = base(ip).addPathSegment("cm").apply {
             password?.let { addQueryParameter("user", "admin"); addQueryParameter("password", it) }
@@ -116,7 +141,7 @@ class TasmotaClient(private val secrets: SecretStore) {
         var last: IOException? = null
         repeat(attempts) { i ->
             try {
-                return Net.lanHttp.fetchText(Request.Builder().url(url).build())
+                return Net.lanHttp.fetchText(request(ip, url).build())
             } catch (e: IOException) {
                 last = e
                 if (i < attempts - 1) delay(700)
@@ -126,11 +151,34 @@ class TasmotaClient(private val secrets: SecretStore) {
     }
 
     suspend fun status(ip: String, quick: Boolean = false): TasmotaStatus? = try {
-        val r = command(ip, "Status 0", if (quick) 1 else 2)
-        TasmotaParser.status(r.body) ?: TasmotaStatus(null, null, null, null, null, null, null, null, locked = true)
-            .takeIf { r.code == 401 && r.body.contains("tasmota", ignoreCase = true) }
+        val r = command(ip, "Status 0", if (quick) 1 else 3)
+        val status = TasmotaParser.status(r.body)
+        when {
+            status != null && (status.mac != null || status.locked) -> status
+            r.code == 401 && r.body.contains("tasmota", ignoreCase = true) -> TasmotaStatus.LOCKED
+            quick -> status
+            else -> statusInParts(ip) ?: status ?: TasmotaStatus.BARE.takeIf { hasTasmotaPage(ip) }
+        }
     } catch (_: IOException) {
         null
+    }
+
+    /** Starsze wersje mają mały bufor i ucinają `Status 0`; pytane po kawałku odpowiadają poprawnie. */
+    private suspend fun statusInParts(ip: String): TasmotaStatus? {
+        val parts = listOf("Status", "Status 5", "Status 2", "Status 6", "Status 11").mapNotNull { cmnd ->
+            try {
+                TasmotaParser.parse(command(ip, cmnd).body)
+            } catch (_: IOException) {
+                null
+            }
+        }
+        return TasmotaParser.status(JsonObject(parts.fold(emptyMap()) { all, part -> all + part }))
+    }
+
+    private suspend fun hasTasmotaPage(ip: String): Boolean = try {
+        Net.lanHttp.fetchText(request(ip, base(ip).build()).build()).body.contains("tasmota", ignoreCase = true)
+    } catch (_: IOException) {
+        false
     }
 
     suspend fun setPower(ip: String, on: Boolean): Boolean {
@@ -142,7 +190,7 @@ class TasmotaClient(private val secrets: SecretStore) {
 
     /** Plik `.dmp` w formacie, który przyjmuje „Restore Configuration” Tasmoty. */
     suspend fun downloadConfig(ip: String): ByteArray = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(base(ip).addPathSegment("dl").build())
+        val request = request(ip, base(ip).addPathSegment("dl").build())
             .apply { password?.let { header("Authorization", Credentials.basic("admin", it)) } }.build()
         Net.lanHttp.newCall(request).await().use { r ->
             val bytes = r.body?.bytes()

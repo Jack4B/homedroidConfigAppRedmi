@@ -8,6 +8,7 @@ import app.homeserver.configurator.core.Net
 import app.homeserver.configurator.data.DeviceEntity
 import app.homeserver.configurator.data.EventLog
 import app.homeserver.configurator.integrations.TasmotaClient
+import app.homeserver.configurator.integrations.TasmotaStatus
 import app.homeserver.configurator.root.RootExecutor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -45,8 +46,11 @@ class LanScanner(
 
     fun vendor(mac: String?): String? = oui.vendor(mac)
 
-    /** @throws IOException gdy telefon nie jest w sieci lokalnej. */
-    suspend fun scan(onProgress: (Float, String) -> Unit): List<DeviceEntity> = withContext(Dispatchers.IO) {
+    /**
+     * @param known adresy z listy urządzeń i wpisane ręcznie; sprawdzane cierpliwiej niż reszta.
+     * @throws IOException gdy telefon nie jest w sieci lokalnej.
+     */
+    suspend fun scan(known: Set<String>, onProgress: (Float, String) -> Unit): List<DeviceEntity> = withContext(Dispatchers.IO) {
         val lan = Net.lanInfo(context) ?: throw IOException("Telefon nie jest połączony z Wi-Fi ani Ethernetem")
         val hosts = Net.subnetHosts(lan.address, lan.prefix)
         val found = ConcurrentHashMap<String, Evidence>()
@@ -72,12 +76,16 @@ class LanScanner(
             multicast?.release()
         }
 
-        onProgress(0.9f, "Rozpoznaję urządzenia…")
-        val macs = if (root.isRoot()) ArpParser.parse(root.run("ip neigh show").out) else emptyMap()
+        onProgress(0.9f, "Ponawiam próbę dla adresów, które milczały…")
+        val macs = neighbours()
+        // Gniazdka oszczędzające energię gubią pierwszy pakiet. Kto nie odpowiedział, dostaje drugą, dłuższą szansę.
+        val silent = hosts.filter { found[it]?.ports.isNullOrEmpty() }
+        secondPass(silent, known + macs.keys, ::merge)
+        onProgress(0.94f, "Rozpoznaję urządzenia…")
         val list = coroutineScope {
             found.values.map { e ->
                 async {
-                    val status = if (80 in e.ports) tasmota.status(e.ip, quick = true) else null
+                    val status = if (80 in e.ports) tasmota.status(e.ip) else null
                     val mac = normalizeMac(status?.mac) ?: macs[e.ip]
                     e.copy(
                         tasmota = status,
@@ -91,6 +99,44 @@ class LanScanner(
         onProgress(1f, "Znaleziono: ${list.size}")
         events.info("Skaner", "Skan zakończony, urządzeń: ${list.size}")
         list
+    }
+
+    /** Sprawdza jeden adres i zawsze tłumaczy wynik, także wtedy, gdy urządzenie nie odpowiada. */
+    suspend fun probe(input: String): Probe = withContext(Dispatchers.IO) {
+        val lan = Net.lanInfo(context) ?: return@withContext Probe(null, "Telefon nie jest połączony z Wi-Fi ani Ethernetem")
+        val ip = Net.completeAddress(input, lan.address)
+            ?: return@withContext Probe(null, "Wpisz cały adres, np. 192.168.1.118, albo samą końcówkę: 118")
+        if (ip == lan.address) return@withContext Probe(null, "$ip to adres tego telefonu")
+
+        var evidence = Evidence(ip, isGateway = ip == lan.gateway)
+        coroutineScope {
+            launch { miio(listOf(ip)) { _, change -> evidence = synchronized(this@LanScanner) { change(evidence) } } }
+            launch {
+                val open = PORTS.filter { port -> if (port == 80) Net.isPortOpenPatient(ip, port) else Net.isPortOpen(ip, port) }
+                synchronized(this@LanScanner) { evidence = evidence.copy(ports = open.toSet()) }
+            }
+        }
+        val status = if (80 in evidence.ports) tasmota.status(ip) else null
+        val mac = normalizeMac(status?.mac) ?: neighbours()[ip]
+        evidence = evidence.copy(tasmota = status, mac = mac, vendor = oui.vendor(mac), hostname = status?.hostname)
+        val answers = evidence.ports.isNotEmpty() || evidence.miioId != null
+        Probe(
+            if (answers) toEntity(evidence) else null,
+            explain(evidence, reachable = answers || mac != null || Net.isReachable(ip), sameNetwork = ip in Net.subnetHosts(lan.address, lan.prefix)),
+        ).also { events.info("Skaner", "Sprawdzono $ip: ${it.message}") }
+    }
+
+    private suspend fun neighbours(): Map<String, String> =
+        if (root.isRoot()) ArpParser.parse(root.run("ip neigh show").out) else emptyMap()
+
+    private suspend fun secondPass(silent: List<String>, likely: Set<String>, merge: Merge) = coroutineScope {
+        val gate = Semaphore(64)
+        for (host in silent) launch {
+            gate.withPermit {
+                val open = if (host in likely) Net.isPortOpenPatient(host, 80) else Net.isPortOpen(host, 80, 1_300)
+                if (open) merge(host) { it.copy(ports = it.ports + 80) }
+            }
+        }
     }
 
     private fun reverseName(ip: String): String? =
@@ -242,6 +288,28 @@ class LanScanner(
         val PORTS = listOf(80, 443, 554, 2020, 6668, 8000, 55443, 6053)
         private val MDNS_TYPES = listOf("_miio._udp", "_esphomelib._tcp", "_http._tcp")
 
+        fun explain(e: Evidence, reachable: Boolean, sameNetwork: Boolean): String {
+            val t = e.tasmota
+            val eco = DeviceClassifier.classify(e)
+            return when {
+                t?.locked == true ->
+                    "Dodano ${e.ip}. To Tasmota chroniona hasłem: wpisz je w Konta → Tasmota i sprawdź adres jeszcze raz."
+                t == TasmotaStatus.BARE ->
+                    "Dodano ${e.ip}. To Tasmota, ale nie odpowiada na polecenia. Otwórz http://${e.ip}, wejdź w konsolę i wpisz: Backlog WebLog 2; SetOption128 1"
+                t != null -> "Dodano: ${t.name ?: e.ip} (Tasmota ${t.version.orEmpty()})"
+                eco != Ecosystem.UNKNOWN -> "Dodano ${e.ip} jako ${eco.label}"
+                80 in e.ports ->
+                    "Dodano ${e.ip}, ale strona pod tym adresem nie przedstawia się jako Tasmota. Otwórz http://${e.ip} i sprawdź, co to jest."
+                e.ports.isNotEmpty() -> "Dodano ${e.ip} jako nieznane. Otwarte porty: ${e.ports.sorted().joinToString()}"
+                reachable ->
+                    "${e.ip} jest w sieci, ale nie ma otwartej strony WWW. To nie jest Tasmota albo ma wyłączony serwer WWW (WebServer 0). " +
+                        "Odłącz gniazdko od prądu na 10 sekund i spróbuj ponownie."
+                !sameNetwork -> "${e.ip} nie odpowiada i leży w innej podsieci niż telefon. Połącz oba urządzenia z tą samą siecią Wi-Fi."
+                else ->
+                    "${e.ip} nie odpowiada. Sprawdź w routerze, czy gniazdko ma nadal ten adres, czy jest w prądzie i czy nie siedzi w sieci dla gości."
+            }
+        }
+
         fun toEntity(e: Evidence, now: Long = System.currentTimeMillis()): DeviceEntity {
             val protocolId = e.tuya?.gwId ?: e.miioId?.toString() ?: e.yeelight?.id
             val mdnsName = e.mdns.firstOrNull()?.substringBefore(" _")
@@ -267,5 +335,8 @@ class LanScanner(
         }
     }
 }
+
+/** Wynik ręcznego sprawdzenia adresu; [device] jest puste, gdy nic nie odpowiedziało. */
+data class Probe(val device: DeviceEntity?, val message: String)
 
 private typealias Merge = (String, (Evidence) -> Evidence) -> Unit

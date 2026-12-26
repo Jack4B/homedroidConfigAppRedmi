@@ -36,7 +36,7 @@ abstract class BaseViewModel(protected val app: AppContainer) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _result.value = ActionResult(false, e.shortMessage())
+                _result.value = ActionResult(false, e.shortMessage(300))
             } finally {
                 _busy.value = null
             }

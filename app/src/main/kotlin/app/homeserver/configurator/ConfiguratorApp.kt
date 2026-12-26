@@ -22,10 +22,12 @@ import app.homeserver.configurator.integrations.Account
 import app.homeserver.configurator.integrations.AccountService
 import app.homeserver.configurator.integrations.CameraClient
 import app.homeserver.configurator.integrations.InfraredTester
+import app.homeserver.configurator.integrations.MiioClient
 import app.homeserver.configurator.integrations.MqttTester
 import app.homeserver.configurator.integrations.TasmotaClient
 import app.homeserver.configurator.integrations.XiaomiCloudClient
 import app.homeserver.configurator.integrations.YeelightClient
+import app.homeserver.configurator.onboarding.AutoSetup
 import app.homeserver.configurator.onboarding.FileExporter
 import app.homeserver.configurator.root.LibsuExecutor
 import app.homeserver.configurator.root.RootExecutor
@@ -67,6 +69,7 @@ class AppContainer(
 
     val tasmota = TasmotaClient(secrets)
     val yeelight = YeelightClient()
+    val miio = MiioClient()
     val cameras = CameraClient()
     val infrared = InfraredTester(context)
     val files = FileExporter(context)
@@ -94,6 +97,8 @@ class AppContainer(
     )
     val guard = BatteryGuard(batteryReader::read, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard)
     val guardStatus = MutableStateFlow(GuardStatus())
+
+    val autoSetup = AutoSetup(this)
 
     private fun logGuard(message: String, error: Boolean) =
         if (error) events.error("Battery Guard", message) else events.info("Battery Guard", message)

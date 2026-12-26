@@ -49,11 +49,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homeserver.configurator.AppContainer
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.data.DeviceEntity
-import app.homeserver.configurator.integrations.TasmotaCommands
 import app.homeserver.configurator.onboarding.BundleInput
 import app.homeserver.configurator.onboarding.HaBundle
+import app.homeserver.configurator.onboarding.LAN_CONTROL_HELP
 import app.homeserver.configurator.onboarding.OnboardingReport
-import app.homeserver.configurator.scan.DeviceMerger
+import app.homeserver.configurator.onboarding.addByAddress
+import app.homeserver.configurator.onboarding.backupName
+import app.homeserver.configurator.onboarding.configureTasmota
+import app.homeserver.configurator.onboarding.ensureYeelightLan
+import app.homeserver.configurator.onboarding.scanNetwork
 import app.homeserver.configurator.scan.Ecosystem
 import app.homeserver.configurator.ui.BaseViewModel
 import app.homeserver.configurator.ui.Note
@@ -69,27 +73,16 @@ class DevicesViewModel(app: AppContainer) : BaseViewModel(app) {
 
     fun scan() = action("Przygotowuję skan…") { update ->
         try {
-            val found = app.scanner.scan { p, text ->
+            scanNetwork(app) { p, text ->
                 progress.value = p
                 update(text)
             }
-            val merged = DeviceMerger.mergeScan(app.db.devices().all(), found)
-            app.db.devices().delete(merged.delete)
-            app.db.devices().upsert(merged.upsert)
-            followChargerPlug(merged.upsert)
-            val hint = if (found.all { it.mac == null }) " Bez roota Android ukrywa adresy MAC, więc producent bywa nieznany." else ""
-            ActionResult(true, "Znaleziono urządzeń: ${found.size}.$hint")
         } finally {
             progress.value = null
         }
     }
 
-    /** Router mógł nadać gniazdku ładowarki nowy adres. */
-    private fun followChargerPlug(devices: List<DeviceEntity>) {
-        val mac = settings.value.chargerPlugMac ?: return
-        val ip = devices.firstOrNull { it.mac == mac }?.ip ?: return
-        if (ip != settings.value.chargerPlugIp) app.settings.update { it.copy(chargerPlugIp = ip) }
-    }
+    fun addByAddress(input: String) = action("Sprawdzam $input…") { addByAddress(app, input) }
 
     fun clearList() = action("Czyszczę listę…") {
         app.db.devices().clear()
@@ -143,6 +136,11 @@ class DevicesViewModel(app: AppContainer) : BaseViewModel(app) {
         ActionResult(true, "Lampa ${if (s.on) "włączona" else "wyłączona"}, jasność ${s.brightness ?: "?"}%")
     }
 
+    fun yeelightLan(d: DeviceEntity) = action("Sprawdzam sterowanie LAN…") {
+        ensureYeelightLan(app, d)
+        ActionResult(true, "Sterowanie LAN działa")
+    }
+
     fun yeelightToggle(d: DeviceEntity) = action("Przełączam lampę…") {
         if (!dryRun) app.yeelight.toggle(d.ip.orEmpty())
         ActionResult(true, if (dryRun) "[DRY-RUN] Przełączono by lampę" else "Przełączono lampę")
@@ -181,27 +179,6 @@ class DevicesViewModel(app: AppContainer) : BaseViewModel(app) {
     )
 }
 
-fun backupName(d: DeviceEntity) = "tasmota_${d.name.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(40)}.dmp"
-
-/** Wspólne dla jednego urządzenia i konfiguracji masowej. Bez udanej kopii niczego nie zmienia. */
-suspend fun configureTasmota(app: AppContainer, d: DeviceEntity): ActionResult {
-    val ip = d.ip ?: return ActionResult(false, "${d.name}: brak adresu IP")
-    val phone = app.lanAddress() ?: return ActionResult(false, "Telefon nie ma adresu w sieci LAN")
-    val mqtt = app.accounts.mqtt(host = app.accounts.mqtt().host.takeUnless { it == "127.0.0.1" || it == "localhost" } ?: phone)
-    if (mqtt.user.isEmpty() || mqtt.password.isEmpty()) {
-        return ActionResult(false, "Najpierw wpisz login i hasło Mosquitto w zakładce Konta")
-    }
-    if (app.settings.settings.value.dryRun) {
-        TasmotaCommands.mqttSetup(mqtt).forEach { app.events.info("Tasmota", "[DRY-RUN] ${d.name}: $it") }
-        return ActionResult(true, "[DRY-RUN] ${d.name}: polecenia zapisano w dzienniku, gniazdko bez zmian")
-    }
-    val backup = app.tasmota.downloadConfig(ip)
-    app.saveTasmotaBackup(backupName(d), backup)
-    app.tasmota.applyMqtt(ip, mqtt)
-    app.events.info("Tasmota", "${d.name}: MQTT ustawione na ${mqtt.host}:${mqtt.port}")
-    return ActionResult(true, "${d.name}: MQTT ustawione na ${mqtt.host}:${mqtt.port}, kopia zapisana w aplikacji")
-}
-
 @Composable
 fun DevicesScreen(vm: DevicesViewModel) {
     val devices by vm.devices.collectAsStateWithLifecycle()
@@ -221,6 +198,7 @@ fun DevicesScreen(vm: DevicesViewModel) {
                 if (openId == null) ResultText(result)
             }
         }
+        item { AddByAddress(busy == null, vm::addByAddress) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { FilterChip(filter == null, { filter = null }, { Text("Wszystkie ${devices.size}") }) }
@@ -248,6 +226,19 @@ fun DevicesScreen(vm: DevicesViewModel) {
         if (devices.isNotEmpty()) item { TextButton(onClick = vm::clearList) { Text("Wyczyść listę") } }
     }
     devices.firstOrNull { it.id == openId }?.let { DeviceSheet(it, vm) { openId = null } }
+}
+
+/** Wyjście awaryjne, gdy skan pominie urządzenie. */
+@Composable
+fun AddByAddress(enabled: Boolean, onAdd: (String) -> Unit) {
+    var address by rememberSaveable { mutableStateOf("") }
+    Section("Brakuje urządzenia?") {
+        SecretField(
+            address, { address = it }, "Adres IP z routera", secret = false,
+            hint = "Może być sama końcówka, np. 118",
+        )
+        OutlinedButton(onClick = { onAdd(address) }, enabled = enabled && address.isNotBlank()) { Text("Sprawdź i dodaj") }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -333,10 +324,11 @@ private fun YeelightActions(d: DeviceEntity, vm: DevicesViewModel, idle: Boolean
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { vm.yeelightToggle(d) }, enabled = idle) { Text("Włącz / wyłącz") }
         OutlinedButton(onClick = { vm.yeelightState(d) }, enabled = idle) { Text("Odczytaj stan") }
+        OutlinedButton(onClick = { vm.yeelightLan(d) }, enabled = idle) { Text("Włącz LAN Control") }
     }
     Text("Jasność ${level.toInt()}%")
     Slider(level, { level = it }, valueRange = 1f..100f, onValueChangeFinished = { vm.yeelightBrightness(d, level.toInt()) })
-    Note("Jeśli lampa nie odpowiada, włącz „LAN Control” w aplikacji Yeelight.")
+    Note("Przycisk „Włącz LAN Control” działa, gdy konto Xiaomi Home jest połączone. $LAN_CONTROL_HELP")
 }
 
 @Composable

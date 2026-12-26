@@ -24,6 +24,7 @@ import app.homeserver.configurator.onboarding.HaMatcher
 import app.homeserver.configurator.onboarding.HaPresence
 import app.homeserver.configurator.onboarding.Match
 import app.homeserver.configurator.onboarding.OnboardingReport
+import app.homeserver.configurator.onboarding.configureTasmota
 import app.homeserver.configurator.scan.Ecosystem
 import app.homeserver.configurator.ui.BaseViewModel
 import app.homeserver.configurator.ui.Note
@@ -106,7 +107,7 @@ class OnboardingViewModel(app: AppContainer) : BaseViewModel(app) {
 }
 
 @Composable
-fun OnboardingScreen(vm: OnboardingViewModel) {
+fun OnboardingScreen(vm: OnboardingViewModel, openSetup: () -> Unit) {
     val devices by vm.devices.collectAsStateWithLifecycle()
     val matches by vm.matches.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -123,6 +124,12 @@ fun OnboardingScreen(vm: OnboardingViewModel) {
     }
 
     Page("Dodawanie do Home Assistanta") {
+        item {
+            Section("Najprościej") {
+                Note("Aplikacja sama przeskanuje sieć, ustawi gniazdka i doda integracje w Home Assistancie.")
+                Button(onClick = openSetup, modifier = Modifier.fillMaxWidth()) { Text("Skonfiguruj automatycznie") }
+            }
+        }
         if (busy != null || result != null) item {
             Section(if (busy != null) "W toku" else "Wynik") {
                 busy?.let { LinearProgressIndicator(Modifier.fillMaxWidth()); Note(it) }
