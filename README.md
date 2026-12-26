@@ -1,0 +1,76 @@
+# Homedroid Config
+
+Aplikacja Android dla zrootowanego telefonu (Redmi Note 8 Pro `begonia`, LineageOS), który pracuje 24/7 jako serwer [Homedroid](https://github.com/sudiptacmd/homedroid). Prowadzi przez trzy kroki:
+
+1. **Homedroid:** pobiera najnowsze wydanie z GitHuba, sprawdza SHA-256 i instaluje. Potem pilnuje portów Mosquitto (18830) i Home Assistanta (8123).
+2. **Battery Guard 40–70%:** trzyma baterię między progami i wstrzymuje ładowanie przy przegrzaniu.
+3. **Urządzenia:** skanuje sieć, testuje konta, konfiguruje gniazdka Tasmota i tworzy pliki dla Home Assistanta.
+
+Minimalny Android to 8.0. APK zawiera kod natywny tylko dla `arm64-v8a`.
+
+## Pobranie APK
+
+Każdy push uruchamia workflow **Build APK**. Otwórz zakładkę Actions, wybierz ostatni zielony przebieg i pobierz artefakt `homedroid-config-apk`. W środku jest `homedroid-config-debug.apk`. Tag `v*` tworzy dodatkowo GitHub Release.
+
+Wersja debug z Actions ma przy każdym przebiegu inny podpis, więc aktualizacja wymaga odinstalowania poprzedniej. Żeby tego uniknąć, dodaj własny klucz w Settings → Secrets and variables → Actions:
+
+| Sekret | Zawartość |
+|---|---|
+| `KEYSTORE_BASE64` | plik `.jks` zakodowany przez `base64 -w0` |
+| `KEYSTORE_PASSWORD` | hasło magazynu |
+| `KEY_ALIAS` | alias klucza |
+| `KEY_PASSWORD` | hasło klucza |
+
+Klucz utworzysz poleceniem:
+
+```sh
+keytool -genkeypair -v -keystore release.jks -alias homedroid -keyalg RSA -keysize 4096 -validity 10000
+```
+
+## Pierwsze uruchomienie
+
+1. Zainstaluj APK i otwórz aplikację. Gdy Magisk zapyta o uprawnienie, wybierz „Przyznaj”. W KernelSU i APatch włącz aplikację na liście superużytkownika w menedżerze.
+2. **Krok 1:** naciśnij „Zainstaluj Homedroida”, a potem „Wyłącz optymalizację”. W Homedroidzie włącz System → Root i zainstaluj moduły Eclipse Mosquitto oraz Home Assistant. Login i hasło brokera są w Mosquitto → Manage; wpisz je w zakładce Konta.
+3. **Krok 2:** w zakładce Bateria podłącz ładowarkę i naciśnij „Testuj przełącznik kernela”. Gdy test znajdzie działający węzeł, włącz strażnika.
+4. **Krok 3:** w zakładce Skaner naciśnij „Skanuj sieć”, uzupełnij konta, a w zakładce Do HA porównaj urządzenia i zapisz pliki.
+
+Tryb Dry-Run (ekran Start) symuluje zmiany bez ich wykonywania. Można go też zaproponować z komputera; aplikacja poprosi o potwierdzenie:
+
+```sh
+adb shell am start -n app.homeserver.configurator/.MainActivity --ez dry_run true
+```
+
+## Jak działa Battery Guard
+
+Decyzje mają stałą kolejność: błąd odczytu, bateria poniżej 35%, przegrzanie, wybór ręczny, progi START i STOP. Dwie pierwsze sytuacje zawsze włączają ładowanie, **także gdy bateria jest gorąca**. Przed skrajną temperaturą chroni wtedy tylko sterownik ładowania w jądrze.
+
+W trybie Auto strażnik próbuje kolejno węzła jądra, gniazdka Tasmota i webhooka HA. Po każdej próbie mierzy prąd. Jeśli ładowanie nie ustało, cofa zmianę i przechodzi dalej.
+
+Ładowanie wraca przy zatrzymaniu usługi, po restarcie telefonu i po aktualizacji aplikacji. Gdy proces zostanie zabity podczas pauzy na węźle jądra, osobny skrypt roota przywraca ładowanie po około 3 minutach. Dla gniazdka i webhooka takiego skryptu nie ma: tam ładowanie wraca, gdy system ponownie uruchomi usługę.
+
+## Co jest sprawdzone, a co nie
+
+Testy automatyczne obejmują wybór i weryfikację APK, logikę strażnika, protokoły urządzeń, generator YAML i otwarcie każdego ekranu. **Aplikacja nie była uruchomiona na telefonie `begonia` ani na prawdziwych kontach.** Szczególnej uwagi wymagają:
+
+- **Węzły jądra.** Lista pochodzi z różnych urządzeń MediaTek i Qualcomm. Nie wiadomo, który działa na Twoim jądrze; po to jest test w aplikacji. Jeśli żaden nie zadziała, użyj gniazdka Tasmota.
+- **Xiaomi.** Logowanie odbywa się na stronie Xiaomi, ale lista urządzeń i tokeny pochodzą z nieoficjalnego API Mi Home. Xiaomi może je zmienić bez zapowiedzi.
+- **EZVIZ, TP-Link, ILIFEHOME.** Nie mają publicznego API do sprawdzenia konta. Aplikacja testuje lokalny obraz RTSP lub obecność w sieci, a dane konta przechowuje do wpisania w HA.
+- **Adresy MAC.** Od Androida 10 odczyt wymaga roota. Bez niego producent części urządzeń pozostanie nieznany.
+
+## Dane i bezpieczeństwo
+
+Hasła, tokeny i klucze są szyfrowane kluczem z Android Keystore. Dziennik je maskuje, a do Logcata nic nie trafia. Aplikacja łączy się z internetem tylko w celu pobrania Homedroida oraz logowania do Tuya i Xiaomi, gdy sam je uruchomisz.
+
+Plik `ha_onboarding_bundle.yaml` domyślnie nie zawiera sekretów. Kopia ustawień jest szyfrowana Twoim hasłem (AES-256-GCM).
+
+Tasmota i ONVIF używają zwykłego HTTP, więc hasła gniazdek są widoczne dla każdego, kto podsłuchuje Twoją sieć lokalną.
+
+## Budowanie lokalne
+
+Potrzebne są JDK 17 lub nowszy i Android SDK 36.
+
+```sh
+./gradlew testDebugUnitTest lintDebug assembleDebug
+```
+
+Baza producentów kart sieciowych (`res/raw/oui.txt`) to wyciąg z publicznego rejestru IEEE.

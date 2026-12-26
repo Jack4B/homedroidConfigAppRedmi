@@ -1,0 +1,66 @@
+package app.homeserver.configurator.data
+
+import android.content.Context
+import androidx.core.content.edit
+import app.homeserver.configurator.battery.BackendId
+import app.homeserver.configurator.battery.BackendMode
+import app.homeserver.configurator.battery.GuardConfig
+import app.homeserver.configurator.battery.LedgerStore
+import app.homeserver.configurator.battery.ManualOverride
+import app.homeserver.configurator.core.AppJson
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class AppSettings(
+    val dryRun: Boolean = false,
+    val wizardDone: Boolean = false,
+    val homedroidPackage: String? = null,
+    val guardEnabled: Boolean = false,
+    val guard: GuardConfig = GuardConfig(),
+    val backendMode: BackendMode = BackendMode.AUTO,
+    val manualOverride: ManualOverride = ManualOverride.AUTO,
+    /** Identyfikator węzła jądra potwierdzonego testem. */
+    val sysfsNode: String? = null,
+    val chargerPlugIp: String? = null,
+    val chargerPlugMac: String? = null,
+    val chargerPlugName: String? = null,
+    /** Encja HA użyta w wygenerowanej automatyzacji webhooka. */
+    val chargerSwitchEntity: String = "",
+)
+
+/**
+ * Co strażnik wyłączył i czego jeszcze nie włączył z powrotem. Zapisywane PRZED wyłączeniem
+ * ładowania, żeby po awarii procesu było wiadomo, co przywrócić.
+ */
+@Serializable
+data class ChargeLedger(
+    val pausedBy: Set<BackendId> = emptySet(),
+    val touchedNodes: Set<String> = emptySet(),
+)
+
+class SettingsStore(context: Context) : LedgerStore {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val _settings = MutableStateFlow(read("settings", AppSettings.serializer()) ?: AppSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    @Synchronized
+    fun update(transform: (AppSettings) -> AppSettings) {
+        val next = transform(_settings.value)
+        prefs.edit { putString("settings", AppJson.encodeToString(AppSettings.serializer(), next)) }
+        _settings.value = next
+    }
+
+    override var ledger: ChargeLedger
+        @Synchronized get() = read("ledger", ChargeLedger.serializer()) ?: ChargeLedger()
+
+        @Synchronized set(value) {
+            // commit(): wpis musi być na dysku, zanim ładowanie zostanie wyłączone.
+            prefs.edit(commit = true) { putString("ledger", AppJson.encodeToString(ChargeLedger.serializer(), value)) }
+        }
+
+    private fun <T> read(key: String, serializer: kotlinx.serialization.KSerializer<T>): T? =
+        prefs.getString(key, null)?.let { runCatching { AppJson.decodeFromString(serializer, it) }.getOrNull() }
+}
