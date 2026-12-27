@@ -78,6 +78,16 @@ Plik `ha_onboarding_bundle.yaml` domyślnie nie zawiera sekretów. Kopia ustawie
 
 Tasmota i ONVIF używają zwykłego HTTP, więc hasła gniazdek są widoczne dla każdego, kto podsłuchuje Twoją sieć lokalną.
 
+## Raport urządzeń Home Assistanta
+
+`tools/ha_raport.py` wypisuje obszary, urządzenia i identyfikatory encji, żeby na ich podstawie przygotować panel i automatyzacje. Tylko czyta dane, niczego nie wysyła i nie otwiera plików z hasłami. Uruchom w Homedroidzie, w terminalu **Alpine Linux**:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Jack4B/homedroidConfigAppRedmi/claude/busy-rubin-755lxw/tools/ha_raport.py -o /root/ha_raport.py && /opt/homeassistant/bin/python /root/ha_raport.py
+```
+
+Raport zawiera nazwy urządzeń i identyfikatory encji, które mogą mieć w sobie numer seryjny. Nie publikuj go.
+
 ## Budowanie lokalne
 
 Potrzebne są JDK 17 lub nowszy i Android SDK 36.
