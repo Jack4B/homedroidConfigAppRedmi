@@ -8,6 +8,7 @@ import app.homeserver.configurator.battery.BatteryGuard
 import app.homeserver.configurator.battery.BatteryReader
 import app.homeserver.configurator.battery.ChargeController
 import app.homeserver.configurator.battery.ChargeVerdict
+import app.homeserver.configurator.battery.CurrentSign
 import app.homeserver.configurator.battery.GuardReport
 import app.homeserver.configurator.battery.GuardStatus
 import app.homeserver.configurator.battery.Rival
@@ -109,6 +110,14 @@ class AppContainer(
     val guard = BatteryGuard(batteryReader::read, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard)
     val guardStatus = MutableStateFlow(GuardStatus())
     val rivals = MutableStateFlow<Set<Rival>>(emptySet())
+
+    suspend fun learnCurrentSign() {
+        val sign = CurrentSign.charging(db.battery().since(0))
+        if (sign != 0 && sign != batteryReader.chargingSign) {
+            batteryReader.chargingSign = sign
+            logGuard("Rozpoznano kierunek prądu: podczas ładowania jest ${if (sign > 0) "dodatni" else "ujemny"}", false)
+        }
+    }
 
     suspend fun refreshRivals() {
         if (!root.isRoot()) return

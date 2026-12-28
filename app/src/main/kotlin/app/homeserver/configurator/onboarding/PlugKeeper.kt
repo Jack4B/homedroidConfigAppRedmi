@@ -48,7 +48,8 @@ class PlugKeeper(
                 ActionResult(false, "${d.name}: ${e.message}")
             }
             if (result.ok) settled += d.id
-            if (result.ok || reported.add(d.id)) log(result.message, !result.ok)
+            // Udaną zmianę zapisuje w dzienniku samo configure.
+            if (!result.ok && reported.add(d.id)) log(result.message, true)
         }
     }
 

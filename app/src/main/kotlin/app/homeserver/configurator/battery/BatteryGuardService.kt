@@ -115,11 +115,24 @@ class BatteryGuardService : LifecycleService() {
                         runTick()
                     }
             }
+            var tick = 0
             while (true) {
+                // Przed pierwszą decyzją i potem co godzinę, bo historia przyrasta.
+                if (tick++ % LEARN_TICKS == 0) learnSign()
                 runTick()
                 WatchdogReceiver.schedule(this@BatteryGuardService)
                 delay(TICK_MS)
             }
+        }
+    }
+
+    private suspend fun learnSign() {
+        try {
+            app.learnCurrentSign()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            app.events.error("Battery Guard", "Odczyt historii baterii: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -233,6 +246,7 @@ class BatteryGuardService : LifecycleService() {
         private const val ALERT_ID = 2
         private const val PLUGS_MS = 3 * 60_000L
         private const val TICK_MS = 15_000L
+        private const val LEARN_TICKS = 240
         private const val SAMPLE_MS = 60_000L
         private const val HISTORY_MS = 7 * 24 * 3_600_000L
 

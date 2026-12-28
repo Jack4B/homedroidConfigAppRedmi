@@ -17,6 +17,7 @@ import app.homeserver.configurator.battery.GuardState
 import app.homeserver.configurator.battery.GuardStateMachine
 import app.homeserver.configurator.battery.LedgerStore
 import app.homeserver.configurator.battery.ManualOverride
+import app.homeserver.configurator.battery.CurrentSign
 import app.homeserver.configurator.battery.GuardStatus
 import app.homeserver.configurator.battery.RebootRescue
 import app.homeserver.configurator.battery.Rival
@@ -88,7 +89,9 @@ private class FakeLedger : LedgerStore {
 private class Phone(var percent: Int? = 70) {
     /** Które backendy odcięły zasilanie. */
     val cut = mutableSetOf<BackendId>()
-    val reading get() = BatteryReading(percent, 30f, charging = cut.isEmpty(), plugged = true, currentMa = if (cut.isEmpty()) 1500 else -200)
+    /** Status „ładuje”, a prąd płynie z baterii. */
+    var outflow = false
+    val reading get() = BatteryReading(percent, 30f, charging = cut.isEmpty(), plugged = true, currentMa = if (cut.isEmpty()) 1500 else -200, outflow = outflow)
 }
 
 private class FakeBackend(
@@ -250,6 +253,21 @@ class ChargeControllerTest {
         assertFalse(guard.tick().notCharging)
     }
 
+    @Test fun `steady outflow is caught before the level falls, a short one is ignored`() = runTest {
+        phone.percent = 45
+        phone.outflow = true
+        ticks(6)
+        phone.outflow = false
+        ticks(2)
+        assertEquals("chwilowy pobór", 0, sysfs.forced)
+        phone.outflow = true
+        ticks(12)
+        assertTrue(sysfs.forced > 0)
+        assertTrue(ticks(12).last().notCharging)
+        phone.outflow = false
+        assertFalse(guard.tick().notCharging)
+    }
+
     @Test fun `normal pause and full battery never raise the alarm`() = runTest {
         ticks(20).forEach { assertFalse(it.notCharging) }
         assertEquals(0, sysfs.forced)
@@ -301,6 +319,28 @@ class ChargeControllerTest {
 
 class SysfsTest {
     private fun r(ma: Int, charging: Boolean = true) = BatteryReading(50, 30f, charging, true, ma)
+
+    @Test fun `current direction is learned from the level history`() {
+        fun history(vararg p: Pair<Int, Int>) = p.mapIndexed { i, (percent, ma) -> BatterySample(i * 60_000L, percent, 25f, ma, charging = true) }
+        // Jak w raporcie: status „ładuje”, poziom spada, prąd dodatni.
+        val night = history(*(40 downTo 28).map { it to 120 }.toTypedArray())
+        assertEquals(-1, CurrentSign.charging(night))
+        assertEquals(1, CurrentSign.charging(night.map { it.copy(currentMa = -it.currentMa) }))
+        assertEquals("wzrost poziomu głosuje odwrotnie", 1, CurrentSign.charging(history(*(50..60).map { it to 900 }.toTypedArray())))
+        assertEquals("za mało danych", 0, CurrentSign.charging(night.take(5)))
+        assertEquals("sprzeczne", 0, CurrentSign.charging(night.mapIndexed { i, s -> if (i % 2 == 0) s else s.copy(currentMa = -120) }))
+        assertEquals("luki w zapisach", 0, CurrentSign.charging(night.mapIndexed { i, s -> s.copy(timestamp = i * 3_600_000L) }))
+    }
+
+    @Test fun `status is corrected by the measured current`() {
+        // Raport 19:18: -372 mA, zasilanie jest, system twierdzi „praca na baterii”.
+        val lie = BatteryReading(100, 27f, charging = false, plugged = true, currentMa = -372, discharging = true)
+        CurrentSign.correct(lie, -1).let { assertTrue(it.charging && !it.discharging && !it.outflow) }
+        assertEquals(lie, CurrentSign.correct(lie, 0))
+        assertTrue(CurrentSign.correct(r(120), -1).outflow)
+        assertEquals("bez ładowarki status jest pewny", lie.copy(plugged = false), CurrentSign.correct(lie.copy(plugged = false), -1))
+        assertEquals("szum", r(20), CurrentSign.correct(r(20), -1))
+    }
 
     @Test fun `reboot rescue needs a dying phone on a live charger`() {
         fun status(percent: Int = 15, plugged: Boolean = true, failing: Boolean = true) =

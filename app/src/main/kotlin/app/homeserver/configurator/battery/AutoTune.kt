@@ -30,6 +30,7 @@ class AutoTune(private val context: Context, private val app: AppContainer) {
         val stuck = disableRivals(lines)
 
         progress("Włączam ładowanie…")
+        app.learnCurrentSign()
         app.guard.shutdown()
         val outcome = app.guard.exclusive { testNodes(lines, progress) }
 

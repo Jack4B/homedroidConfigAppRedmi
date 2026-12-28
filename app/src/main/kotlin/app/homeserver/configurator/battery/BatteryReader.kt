@@ -10,6 +10,9 @@ import kotlin.math.abs
 class BatteryReader(private val context: Context) {
     @Volatile private var micro = false
 
+    /** Wynik [CurrentSign.charging]. */
+    @Volatile var chargingSign = 0
+
     fun read(): BatteryReading {
         val intent = ContextCompat.registerReceiver(
             context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -21,7 +24,7 @@ class BatteryReader(private val context: Context) {
         val raw = context.getSystemService(BatteryManager::class.java)
             ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
         if (isMicro(raw)) micro = true
-        return BatteryReading(
+        val reading = BatteryReading(
             percent = if (level >= 0 && scale > 0) level * 100 / scale else null,
             temperature = if (temp == Int.MIN_VALUE) null else temp / 10f,
             charging = status == BatteryManager.BATTERY_STATUS_CHARGING,
@@ -31,6 +34,7 @@ class BatteryReader(private val context: Context) {
             discharging = status == BatteryManager.BATTERY_STATUS_DISCHARGING,
             full = status == BatteryManager.BATTERY_STATUS_FULL,
         )
+        return CurrentSign.correct(reading, chargingSign)
     }
 
     companion object {

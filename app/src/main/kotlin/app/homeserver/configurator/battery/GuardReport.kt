@@ -45,6 +45,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("== BATERIA TERAZ")
             val r = app.batteryReader.read()
             appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, ładuje się: ${yes(r.charging)}, zasilanie: ${yes(r.plugged)}, praca na baterii: ${yes(r.discharging)}, pełna: ${yes(r.full)}")
+            appendLine("Prąd podczas ładowania: ${when (app.batteryReader.chargingSign) { 1 -> "dodatni"; -1 -> "ujemny"; else -> "jeszcze nierozpoznany" }}, odpływ mimo ładowarki: ${yes(r.outflow)}")
             appendLine()
             appendLine("== JĄDRO")
             appendLine(if (rooted) app.root.run(SCRIPT).out.joinToString("\n").ifBlank { "brak odpowiedzi" } else "brak roota, nie można odczytać")

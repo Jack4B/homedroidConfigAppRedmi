@@ -35,6 +35,7 @@ class BatteryGuard(
 
     // Kontrola skutku wznowienia; liczniki żyją tylko w czasie, gdy ładowanie jest dozwolone.
     private var idleTicks = 0
+    private var outflowTicks = 0
     private var peak: Int? = null
     private var drainingFrom: Int? = null
     private var awaitingCurrent = false
@@ -90,7 +91,7 @@ class BatteryGuard(
             if (!paused && owed) log("Wysłano polecenie wznowienia ładowania, sprawdzam skutek", false)
             awaitingCurrent = true
         }
-        if (awaitingCurrent && !idle && drainingFrom == null && !paused) {
+        if (awaitingCurrent && !idle && !reading.outflow && drainingFrom == null && !paused) {
             awaitingCurrent = false
             log("Ładowanie potwierdzone (${describe(reading)})", false)
         }
@@ -117,6 +118,7 @@ class BatteryGuard(
             return false
         }
         drainingFrom?.let { if (percent != null && percent > it) drainingFrom = null }
+        val rising = peak?.let { percent != null && percent > it } == true
         val top = maxOf(peak ?: 0, percent ?: 0)
         peak = top
         val falling = percent != null && reading.charging && percent <= top - DRAIN_PERCENT
@@ -127,7 +129,9 @@ class BatteryGuard(
             peak = percent
             drainingFrom = percent
         }
-        val idle = !reading.charging
+        // Chwilowy duży pobór też odwraca prąd, więc liczy się dopiero stały odpływ bez wzrostu poziomu.
+        outflowTicks = if (reading.outflow && !rising) outflowTicks + 1 else 0
+        val idle = !reading.charging || outflowTicks >= OUTFLOW_TICKS
         idleTicks = if (idle) idleTicks + 1 else 0
         // Spadek bez statusu ładowania obsługuje licznik obiegów, a nie wykrywanie fałszywego statusu.
         if (idle) peak = percent
@@ -136,6 +140,7 @@ class BatteryGuard(
 
     private fun resetResumeCheck() {
         idleTicks = 0
+        outflowTicks = 0
         peak = null
         drainingFrom = null
         awaitingCurrent = false
@@ -192,6 +197,8 @@ class BatteryGuard(
         /** Ponawianie co minutę. */
         const val RETRY_TICKS = 4
         const val ALARM_TICKS = 12
+        /** Dwie minuty. */
+        const val OUTFLOW_TICKS = 8
         const val DRAIN_PERCENT = 2
         /** Powyżej tego poziomu ładowarka sama kończy pracę. */
         const val FULL_PERCENT = 95
