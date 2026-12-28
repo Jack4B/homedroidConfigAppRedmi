@@ -17,6 +17,8 @@ import app.homeserver.configurator.battery.GuardState
 import app.homeserver.configurator.battery.GuardStateMachine
 import app.homeserver.configurator.battery.LedgerStore
 import app.homeserver.configurator.battery.ManualOverride
+import app.homeserver.configurator.battery.Rival
+import app.homeserver.configurator.battery.Rivals
 import app.homeserver.configurator.battery.SysfsBackend
 import app.homeserver.configurator.data.AppSettings
 import app.homeserver.configurator.data.BatterySample
@@ -331,6 +333,15 @@ class SysfsTest {
         assertEquals(listOf("1", "0 0"), nodes.map { File(it.path).readText().trim() })
         assertTrue(command.indexOf("'0 1'") in 0 until command.lastIndexOf("'0 0'"))
         dir.deleteRecursively()
+    }
+
+    @Test fun `only programs that really control charging are reported`() {
+        assertEquals("sam folder to pozostałość", emptySet<Rival>(), Rivals.parse(listOf("acc_folder=1", "acc_module=1")))
+        assertEquals(setOf(Rival.ACC), Rivals.parse(listOf("acc_folder=1", "acc_running=1")))
+        val rows = listOf("Row: 0 name=charging_control_enabled, value=1", "Row: 1 name=charging_control_mode, value=3")
+        assertEquals(setOf(Rival.LINEAGE), Rivals.parse(rows))
+        assertEquals(emptySet<Rival>(), Rivals.parse(listOf("Row: 0 name=charging_control_enabled, value=0")))
+        assertEquals(0, ProcessBuilder("sh", "-n", "-c", Rivals.SCRIPT).start().waitFor())
     }
 
     @Test fun `report script is valid shell and changes nothing`() {

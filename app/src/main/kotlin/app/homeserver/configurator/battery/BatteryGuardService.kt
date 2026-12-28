@@ -91,7 +91,7 @@ class BatteryGuardService : LifecycleService() {
         wakeLock?.acquire()
         app.events.info("Battery Guard", "Strażnik uruchomiony")
         loop = lifecycleScope.launch(Dispatchers.IO) {
-            launch { app.refreshAcc() }
+            launch { app.refreshRivals() }
             launch {
                 // Zmiana ustawień działa od razu, bez czekania na kolejny obieg.
                 app.settings.settings

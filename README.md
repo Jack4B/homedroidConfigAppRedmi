@@ -64,7 +64,7 @@ Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria 
 
 Ładowanie wraca przy zatrzymaniu usługi, po restarcie telefonu i po aktualizacji aplikacji. Gdy proces zostanie zabity podczas pauzy na węźle jądra, osobny skrypt roota przywraca ładowanie po około 3 minutach. Dla gniazdka i webhooka takiego skryptu nie ma: tam ładowanie wraca, gdy system ponownie uruchomi usługę.
 
-Moduł **ACC** w Magisku steruje tymi samymi węzłami jądra. Nie używaj go razem ze strażnikiem: aplikacja go wykrywa i ostrzega w zakładce Bateria.
+Moduł **ACC** w Magisku i „Kontrola ładowania” w LineageOS też sterują ładowaniem. Nie używaj ich razem ze strażnikiem: aplikacja je wykrywa i ostrzega w zakładce Bateria.
 
 ## Aktualizacje aplikacji
 

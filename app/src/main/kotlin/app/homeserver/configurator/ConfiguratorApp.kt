@@ -9,6 +9,8 @@ import app.homeserver.configurator.battery.ChargeController
 import app.homeserver.configurator.battery.ChargeVerdict
 import app.homeserver.configurator.battery.GuardReport
 import app.homeserver.configurator.battery.GuardStatus
+import app.homeserver.configurator.battery.Rival
+import app.homeserver.configurator.battery.Rivals
 import app.homeserver.configurator.battery.SysfsBackend
 import app.homeserver.configurator.battery.TasmotaPlugBackend
 import app.homeserver.configurator.battery.WebhookBackend
@@ -102,14 +104,13 @@ class AppContainer(
     )
     val guard = BatteryGuard(batteryReader::read, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard)
     val guardStatus = MutableStateFlow(GuardStatus())
-    /** Moduł ACC steruje tymi samymi węzłami jądra; dwa programy naraz potrafią odciąć ładowanie na dobre. */
-    val accActive = MutableStateFlow(false)
+    val rivals = MutableStateFlow<Set<Rival>>(emptySet())
 
-    suspend fun refreshAcc() {
+    suspend fun refreshRivals() {
         if (!root.isRoot()) return
-        val active = root.run(ACC_CHECK).out.any { it.trim() == "acc" }
-        if (active && !accActive.value) events.error("Battery Guard", "Moduł ACC w Magisku też steruje ładowaniem")
-        accActive.value = active
+        val found = Rivals.parse(root.run(Rivals.SCRIPT).out)
+        (found - rivals.value).forEach { events.error("Battery Guard", "${it.label} też steruje ładowaniem") }
+        rivals.value = found
     }
 
     val guardReport = GuardReport(context.applicationContext, this)
@@ -118,10 +119,6 @@ class AppContainer(
 
     private fun logGuard(message: String, error: Boolean) =
         if (error) events.error("Battery Guard", message) else events.info("Battery Guard", message)
-
-    private companion object {
-        const val ACC_CHECK = "[ -d /data/adb/modules/acc ] && [ ! -e /data/adb/modules/acc/disable ] && [ ! -e /data/adb/modules/acc/remove ] && echo acc; true"
-    }
 
     private val appContext = context.applicationContext
 

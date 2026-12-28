@@ -127,10 +127,10 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
         ActionResult(true, "Raport jest też w schowku")
     }
 
-    val acc = app.accActive
+    val rivals = app.rivals
 
     init {
-        viewModelScope.launch { app.refreshAcc() }
+        viewModelScope.launch { app.refreshRivals() }
     }
 
     fun setAutoUpdate(on: Boolean) = app.settings.update { it.copy(autoUpdate = on) }
@@ -173,7 +173,7 @@ fun BatteryScreen(vm: BatteryViewModel) {
     val events by vm.events.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val result by vm.result.collectAsStateWithLifecycle()
-    val acc by vm.acc.collectAsStateWithLifecycle()
+    val rivals by vm.rivals.collectAsStateWithLifecycle()
     var password by remember { mutableStateOf("") }
     var allEvents by remember { mutableStateOf(false) }
     val idle = busy == null
@@ -196,9 +196,9 @@ fun BatteryScreen(vm: BatteryViewModel) {
                     if (on && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setEnabled(context, on)
                 }
                 BatterySummary(battery, guard)
-                if (acc) {
-                    StatusRow("Moduł ACC", false, "też steruje ładowaniem")
-                    Note("Dwa programy naraz potrafią odciąć ładowanie na dobre. Wyłącz ACC w Magisk → Moduły i uruchom telefon ponownie.")
+                rivals.forEach {
+                    StatusRow(it.label, false, "też steruje ładowaniem")
+                    Note("Dwa programy naraz potrafią odciąć ładowanie na dobre. ${it.advice}")
                 }
                 Text("Sterowanie", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
