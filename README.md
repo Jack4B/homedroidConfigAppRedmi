@@ -10,16 +10,18 @@ Minimalny Android to 8.0. APK zawiera kod natywny tylko dla `arm64-v8a`.
 
 ## Pobranie APK
 
-Każdy push uruchamia workflow **Build APK**. Otwórz zakładkę Actions, wybierz ostatni zielony przebieg i pobierz artefakt `homedroid-config-apk`. W środku jest `homedroid-config-debug.apk`. Tag `v*` tworzy dodatkowo GitHub Release.
+Podpisany APK jest w **Releases** (`homedroid-config-release.apk`). Następne wersje aplikacja instaluje sama.
 
-Wersja debug z Actions ma przy każdym przebiegu inny podpis, więc aktualizacja wymaga odinstalowania poprzedniej. Żeby tego uniknąć, dodaj własny klucz w Settings → Secrets and variables → Actions:
+Każdy push buduje też artefakt w zakładce Actions. Tamta wersja debug ma za każdym razem inny podpis, więc nie zaktualizuje zainstalowanej aplikacji.
+
+Wydania powstają, gdy w Settings → Secrets and variables → Actions jest klucz podpisu. We własnym forku zmień też `CERT_SHA256` w workflow na odcisk swojego certyfikatu:
 
 | Sekret | Zawartość |
 |---|---|
 | `KEYSTORE_BASE64` | plik `.jks` zakodowany przez `base64 -w0` |
-| `KEYSTORE_PASSWORD` | hasło magazynu |
-| `KEY_ALIAS` | alias klucza |
-| `KEY_PASSWORD` | hasło klucza |
+| `KEYSTORE_PASSWORD` | hasło magazynu (domyślnie `android`) |
+| `KEY_ALIAS` | alias klucza (domyślnie `androiddebugkey`) |
+| `KEY_PASSWORD` | hasło klucza (domyślnie `android`) |
 
 Klucz utworzysz poleceniem:
 
