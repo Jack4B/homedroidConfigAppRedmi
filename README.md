@@ -60,7 +60,7 @@ Decyzje mają stałą kolejność: błąd odczytu, bateria poniżej 35%, przegrz
 
 W trybie Auto strażnik próbuje kolejno węzła jądra, gniazdka Tasmota i webhooka HA. Po każdej próbie mierzy prąd. Jeśli ładowanie nie ustało, cofa zmianę i przechodzi dalej.
 
-Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria nadal się nie ładuje albo jej poziom spada mimo statusu „ładuje”, strażnik wymusza ładowanie na wszystkich dostępnych sposobach i ponawia to co minutę. Po 3 minutach bez skutku pokazuje głośne powiadomienie. Przyczynę pomaga znaleźć **Bateria → Dziennik → Wyślij raport**; raport nie zawiera haseł ani adresów.
+Węzeł jądra jest używany dopiero, gdy w teście zatrzymał ładowanie **i** je wznowił. Jeśli później zawiedzie przy wznawianiu, aplikacja go odrzuca. Przycisk „Testuj przełącznik kernela” sprawdza wszystkie od nowa. Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria nadal się nie ładuje albo jej poziom spada mimo statusu „ładuje”, strażnik wymusza ładowanie na wszystkich dostępnych sposobach i ponawia to co minutę. Po 3 minutach bez skutku pokazuje głośne powiadomienie. Przyczynę pomaga znaleźć **Bateria → Dziennik → Wyślij raport**; raport nie zawiera haseł ani adresów.
 
 Ładowanie wraca przy zatrzymaniu usługi, po restarcie telefonu i po aktualizacji aplikacji. Gdy proces zostanie zabity podczas pauzy na węźle jądra, osobny skrypt roota przywraca ładowanie po około 3 minutach. Dla gniazdka i webhooka takiego skryptu nie ma: tam ładowanie wraca, gdy system ponownie uruchomi usługę.
 

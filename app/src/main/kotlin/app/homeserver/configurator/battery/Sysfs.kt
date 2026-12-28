@@ -47,9 +47,13 @@ object ChargeVerdict {
         val reversed = after.currentMa != 0 && (after.currentMa > 0) != (base > 0)
         return reversed || abs(after.currentMa) < abs(base) * 0.15
     }
+
+    /** Czy prąd wrócił po ponownym włączeniu. Sam status CHARGING nie wystarcza, bo bywa fałszywy. */
+    fun resumed(before: BatteryReading, after: BatteryReading): Boolean = after.charging && !stopped(before, after)
 }
 
-data class NodeTest(val node: ChargeNode, val stopped: Boolean, val detail: String)
+/** @property works węzeł zatrzymał ładowanie i umiał je wznowić. */
+data class NodeTest(val node: ChargeNode, val works: Boolean, val detail: String)
 
 class SysfsBackend(
     private val root: RootExecutor,
@@ -61,7 +65,7 @@ class SysfsBackend(
 
     override suspend fun isAvailable(): Boolean {
         if (!root.isRoot()) return false
-        return ChargeNodes.byId(settings.settings.value.sysfsNode) != null || existing().isNotEmpty()
+        return ChargeNodes.byId(settings.settings.value.sysfsNode) != null || usable().isNotEmpty()
     }
 
     suspend fun existing(): List<ChargeNode> {
@@ -69,6 +73,8 @@ class SysfsBackend(
         val found = root.run(script).out.map { it.trim() }.toSet()
         return ChargeNodes.all.filter { it.path in found }
     }
+
+    private suspend fun usable() = existing().filter { it.id !in settings.settings.value.badNodes }
 
     override suspend fun setCharging(enabled: Boolean): Boolean {
         if (enabled) return restoreAll()
@@ -79,28 +85,29 @@ class SysfsBackend(
         }
         // Brak potwierdzonego węzła: znajdź go teraz, o ile telefon rzeczywiście się ładuje.
         if (!read().charging) return false
-        val winner = probe(leavePaused = true).firstOrNull { it.stopped } ?: return false
+        val winner = probe(leavePaused = true).firstOrNull { it.works } ?: return false
         log("Potwierdzony węzeł jądra: ${winner.node.path}", false)
         startDeadMan()
         return true
     }
 
     /**
-     * Sprawdza węzły po kolei do pierwszego działającego. Każdy nieskuteczny węzeł wraca
-     * do wartości „ładuj” przed sprawdzeniem następnego.
+     * Sprawdza węzły po kolei do pierwszego, który potrafi zatrzymać ładowanie i je wznowić.
+     * Każdy inny wraca do wartości „ładuj” przed sprawdzeniem następnego.
+     *
+     * @param retryBad także węzły, które wcześniej zawiodły (test uruchomiony przez użytkownika).
      */
-    suspend fun probe(leavePaused: Boolean, onProgress: (String) -> Unit = {}): List<NodeTest> {
+    suspend fun probe(leavePaused: Boolean, retryBad: Boolean = false, onProgress: (String) -> Unit = {}): List<NodeTest> {
         val results = mutableListOf<NodeTest>()
-        for (node in existing()) {
-            onProgress("Testuję ${node.path} (do $TEST_SECONDS s)…")
+        for (node in if (retryBad) existing() else usable()) {
+            onProgress("Testuję ${node.path} (do ${TEST_SECONDS + RESUME_SECONDS} s)…")
             val result = test(node)
             results += result
-            if (result.stopped) {
-                settings.update { it.copy(sysfsNode = node.id) }
-                if (!leavePaused) write(node, true)
+            if (result.works) {
+                settings.update { it.copy(sysfsNode = node.id, badNodes = it.badNodes - node.id) }
+                if (leavePaused) write(node, false)
                 break
             }
-            write(node, true)
             delay(1_500)
         }
         return results
@@ -109,14 +116,31 @@ class SysfsBackend(
     private suspend fun test(node: ChargeNode): NodeTest {
         val before = read()
         if (!before.charging) return NodeTest(node, false, "telefon się nie ładuje, brak punktu odniesienia")
-        if (!write(node, false)) return NodeTest(node, false, "jądro odrzuciło zapis")
-        var after = before
+        if (abs(before.currentMa) < MIN_BASE_MA) {
+            return NodeTest(node, false, "prąd ładowania ${before.currentMa} mA jest za mały, by coś zmierzyć")
+        }
+        if (!write(node, false)) {
+            write(node, true)
+            return NodeTest(node, false, "jądro odrzuciło zapis")
+        }
+        var off = before
         repeat(TEST_SECONDS) {
             delay(1_000)
-            after = read()
+            off = read()
         }
-        val stopped = ChargeVerdict.stopped(before, after)
-        return NodeTest(node, stopped, "${before.currentMa} mA → ${after.currentMa} mA")
+        write(node, true)
+        val detail = "${before.currentMa} mA → ${off.currentMa} mA"
+        if (!ChargeVerdict.stopped(before, off)) return NodeTest(node, false, "$detail, nie zatrzymał")
+        var on = off
+        for (second in 1..RESUME_SECONDS) {
+            delay(1_000)
+            on = read()
+            if (ChargeVerdict.resumed(before, on)) return NodeTest(node, true, "$detail → ${on.currentMa} mA")
+        }
+        settings.update { it.copy(badNodes = it.badNodes + node.id) }
+        // Pozostałe węzły też na „ładuj”: test nie może zostawić telefonu bez prądu.
+        root.run(forceCommand(existing(), node))
+        return NodeTest(node, false, "$detail → ${on.currentMa} mA, nie wznowił")
     }
 
     private suspend fun write(node: ChargeNode, enabled: Boolean): Boolean {
@@ -147,7 +171,13 @@ class SysfsBackend(
         // Jedno polecenie: powłoka dokończy je i włączy ładowanie, nawet gdy aplikacja zniknie w połowie.
         val commands = forceCommand(nodes, chosen)
         val sent = root.run(commands).ok
-        return restoreAll() && sent
+        val restored = restoreAll()
+        // Zwykłe wznowienie zawiodło mimo podłączonej ładowarki: temu węzłowi nie wolno już ufać.
+        if (chosen != null && read().plugged) {
+            settings.update { it.copy(sysfsNode = null, badNodes = it.badNodes + chosen.id) }
+            log("${chosen.path} nie wznowił ładowania, nie będzie już używany", true)
+        }
+        return restored && sent
     }
 
     /** Wołane przy każdym obiegu pętli strażnika podczas pauzy. */
@@ -166,6 +196,8 @@ class SysfsBackend(
 
     companion object {
         const val TEST_SECONDS = 10
+        const val RESUME_SECONDS = 25
+        const val MIN_BASE_MA = 200
         private const val HEARTBEAT = "/data/local/tmp/hdconfig_guard.hb"
         private const val PID = "/data/local/tmp/hdconfig_guard.pid"
         private const val STALE_SECONDS = 180

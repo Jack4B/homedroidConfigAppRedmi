@@ -24,6 +24,10 @@ data class AppSettings(
     val manualOverride: ManualOverride = ManualOverride.AUTO,
     /** Identyfikator węzła jądra potwierdzonego testem. */
     val sysfsNode: String? = null,
+    /** Węzły, które wyłączyły ładowanie, ale nie umiały go włączyć z powrotem. */
+    val badNodes: Set<String> = emptySet(),
+    /** Wersja testu, którym potwierdzono [sysfsNode]; starsze testy nie sprawdzały wznowienia. */
+    val nodeTest: Int = 0,
     val chargerPlugIp: String? = null,
     val chargerPlugMac: String? = null,
     val chargerPlugName: String? = null,
@@ -44,8 +48,11 @@ data class ChargeLedger(
 
 class SettingsStore(context: Context) : LedgerStore {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    private val _settings = MutableStateFlow(read("settings", AppSettings.serializer()) ?: AppSettings())
+    private val _settings = MutableStateFlow((read("settings", AppSettings.serializer()) ?: AppSettings()).migrated())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    // Wyłączone już węzły pamięta ledger, więc zapomnienie wyboru niczego nie zostawi odciętego.
+    private fun AppSettings.migrated() = if (nodeTest < NODE_TEST) copy(sysfsNode = null, nodeTest = NODE_TEST) else this
 
     @Synchronized
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -61,6 +68,10 @@ class SettingsStore(context: Context) : LedgerStore {
             // commit(): wpis musi być na dysku, zanim ładowanie zostanie wyłączone.
             prefs.edit(commit = true) { putString("ledger", AppJson.encodeToString(ChargeLedger.serializer(), value)) }
         }
+
+    companion object {
+        const val NODE_TEST = 2
+    }
 
     private fun <T> read(key: String, serializer: kotlinx.serialization.KSerializer<T>): T? =
         prefs.getString(key, null)?.let { runCatching { AppJson.decodeFromString(serializer, it) }.getOrNull() }

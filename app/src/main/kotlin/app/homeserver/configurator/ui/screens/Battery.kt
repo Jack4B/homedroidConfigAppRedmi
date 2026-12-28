@@ -102,17 +102,17 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
     fun setOverride(value: ManualOverride) = app.settings.update { it.copy(manualOverride = value) }
 
     fun testKernel() = action("Sprawdzam węzły jądra…") { progress ->
-        if (dryRun) return@action ActionResult(true, "[DRY-RUN] Sprawdzono by kolejno węzły jądra, każdy przez 10 s")
+        if (dryRun) return@action ActionResult(true, "[DRY-RUN] Sprawdzono by kolejno węzły jądra, każdy do 35 s")
         if (guard.value.paused) return@action ActionResult(false, "Strażnik właśnie wstrzymuje ładowanie. Wybierz „Ładuj” i powtórz test")
         if (!app.root.isRoot()) return@action ActionResult(false, "Brak roota. Nadaj uprawnienie w Magisku, KernelSU lub APatch")
         if (!app.batteryReader.read().charging) return@action ActionResult(false, "Podłącz ładowarkę: test porównuje prąd przed i po wyłączeniu")
-        val tests = app.guard.exclusive { app.sysfs.probe(leavePaused = false, onProgress = progress) }
-        tests.forEach { app.events.info("Test jądra", "${it.node.path}: ${it.detail}, ${if (it.stopped) "działa" else "nie działa"}") }
-        val winner = tests.firstOrNull { it.stopped }
+        val tests = app.guard.exclusive { app.sysfs.probe(leavePaused = false, retryBad = true, onProgress = progress) }
+        tests.forEach { app.events.info("Test jądra", "${it.node.path}: ${it.detail}, ${if (it.works) "działa" else "nie działa"}") }
+        val winner = tests.firstOrNull { it.works }
         when {
             tests.isEmpty() -> ActionResult(false, "Jądro nie ma żadnego ze znanych węzłów. Użyj gniazdka Tasmota")
             winner != null -> ActionResult(true, "Działa ${winner.node.path} (${winner.detail}). Ładowanie przywrócone.")
-            else -> ActionResult(false, "Sprawdzono ${tests.size} węzłów, żaden nie zatrzymał ładowania. Użyj gniazdka Tasmota")
+            else -> ActionResult(false, "Sprawdzono ${tests.size} węzłów, żaden nie działa pewnie: ${tests.last().detail}")
         }
     }
 
@@ -151,7 +151,7 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
         // Węzeł jądra i nazwa pakietu opisują konkretny telefon; po przeniesieniu trzeba je ustalić od nowa.
         app.settings.update { old ->
             payload.settings.copy(
-                sysfsNode = old.sysfsNode, homedroidPackage = old.homedroidPackage, guard = payload.settings.guard.normalized(),
+                sysfsNode = old.sysfsNode, badNodes = old.badNodes, nodeTest = old.nodeTest, homedroidPackage = old.homedroidPackage, guard = payload.settings.guard.normalized(),
             )
         }
         app.secrets.all().keys.forEach { app.secrets.put(it, null) }
@@ -217,7 +217,7 @@ fun BatteryScreen(vm: BatteryViewModel) {
                 Note("Auto próbuje kolejno: węzeł jądra, gniazdko Tasmota, webhook HA. Przechodzi dalej, gdy pomiar prądu nie potwierdzi zatrzymania.")
                 Note("Węzeł jądra: ${settings.sysfsNode ?: "jeszcze niepotwierdzony"}")
                 Note("Gniazdko ładowarki: ${settings.chargerPlugName ?: "nie wybrano (zakładka Skaner)"}")
-                Button(onClick = vm::testKernel, enabled = idle) { Text("Testuj przełącznik kernela (10 s)") }
+                Button(onClick = vm::testKernel, enabled = idle) { Text("Testuj przełącznik kernela") }
                 busy?.let { LinearProgressIndicator(Modifier.fillMaxWidth()); Note(it) }
                 ResultText(result)
             }

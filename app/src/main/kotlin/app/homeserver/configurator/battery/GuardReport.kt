@@ -34,7 +34,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("Progi: ${cfg.startPercent}-${cfg.stopPercent}%, limit ${cfg.maxTemp}°C, wznowienie ${cfg.resumeTemp}°C, ręcznie: ${s.manualOverride.label}")
             appendLine("Faza: ${status.state.phase.label}, wstrzymane: ${yes(status.paused)}, problem: ${status.problem ?: "brak"}")
             appendLine("Tryb: ${s.backendMode.label}, czynny sposób: ${status.backend?.label ?: "brak"}")
-            appendLine("Węzeł jądra: ${s.sysfsNode ?: "niepotwierdzony"}")
+            appendLine("Węzeł jądra: ${s.sysfsNode ?: "niepotwierdzony"}, odrzucone: ${s.badNodes.ifEmpty { setOf("brak") }.joinToString()}")
             appendLine("Gniazdko Tasmota: ${yes(s.chargerPlugIp != null)}, webhook HA: ${yes(app.secrets.get("ha.webhook") != null)}")
             appendLine("Do przywrócenia: ${app.settings.ledger.let { it.pausedBy.map(BackendId::label) + it.touchedNodes }.ifEmpty { listOf("nic") }.joinToString()}")
             appendLine("Root: ${yes(rooted)}, zwolniona z oszczędzania baterii: ${yes(ignoresOptimizations())}, ograniczona w tle: ${yes(restricted())}")
