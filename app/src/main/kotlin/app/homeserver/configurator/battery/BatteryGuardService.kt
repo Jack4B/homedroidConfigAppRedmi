@@ -93,6 +93,19 @@ class BatteryGuardService : LifecycleService() {
         app.events.info("Battery Guard", "Strażnik uruchomiony")
         loop = lifecycleScope.launch(Dispatchers.IO) {
             launch { app.refreshRivals() }
+            // Osobno, bo gniazdko bez prądu odpowiada dopiero po limicie czasu, a strażnik nie może czekać.
+            launch {
+                while (true) {
+                    try {
+                        app.plugKeeper.check()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        app.events.error("Tasmota", "Sprawdzanie gniazdek: ${e.message ?: e.javaClass.simpleName}")
+                    }
+                    delay(PLUGS_MS)
+                }
+            }
             launch {
                 // Zmiana ustawień działa od razu, bez czekania na kolejny obieg.
                 app.settings.settings
@@ -218,6 +231,7 @@ class BatteryGuardService : LifecycleService() {
         private const val NOTIFICATION_ID = 1
         private const val ALERT_CHANNEL = "not_charging"
         private const val ALERT_ID = 2
+        private const val PLUGS_MS = 3 * 60_000L
         private const val TICK_MS = 15_000L
         private const val SAMPLE_MS = 60_000L
         private const val HISTORY_MS = 7 * 24 * 3_600_000L

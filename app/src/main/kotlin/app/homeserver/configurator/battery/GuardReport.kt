@@ -77,7 +77,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
         Build.VERSION.SDK_INT >= 28 && context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
 
     companion object {
-        private val TAGS = setOf("Battery Guard", "Test jądra", SelfUpdater.TAG, AutoTune.TAG)
+        private val TAGS = setOf("Battery Guard", "Test jądra", SelfUpdater.TAG, AutoTune.TAG, "Tasmota")
         private const val GAP_MS = 10 * 60_000L
 
         /** Tylko odczyt. Numer seryjny baterii jest pomijany; moduły Magiska mogą same sterować ładowaniem. */

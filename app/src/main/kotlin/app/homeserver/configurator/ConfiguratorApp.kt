@@ -32,6 +32,9 @@ import app.homeserver.configurator.integrations.TasmotaClient
 import app.homeserver.configurator.integrations.XiaomiCloudClient
 import app.homeserver.configurator.integrations.YeelightClient
 import app.homeserver.configurator.onboarding.AutoSetup
+import app.homeserver.configurator.onboarding.PlugKeeper
+import app.homeserver.configurator.onboarding.configureTasmota
+import app.homeserver.configurator.onboarding.lanMqtt
 import app.homeserver.configurator.onboarding.FileExporter
 import app.homeserver.configurator.root.LibsuExecutor
 import app.homeserver.configurator.root.RootExecutor
@@ -118,6 +121,15 @@ class AppContainer(
     val guardReport = GuardReport(context.applicationContext, this)
 
     val autoSetup = AutoSetup(this)
+
+    val plugKeeper = PlugKeeper(
+        broker = { if (settings.settings.value.dryRun) null else lanMqtt(this) },
+        devices = { db.devices().all() },
+        status = { tasmota.status(it) },
+        brokerWorks = { accounts.test(Account.MQTT).ok },
+        configure = { configureTasmota(this, it) },
+        log = { text, error -> if (error) events.error("Tasmota", text) else events.info("Tasmota", text) },
+    )
 
     private fun logGuard(message: String, error: Boolean) =
         if (error) events.error("Battery Guard", message) else events.info("Battery Guard", message)

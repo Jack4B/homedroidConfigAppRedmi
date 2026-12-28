@@ -88,6 +88,8 @@ Hasła, tokeny i klucze są szyfrowane kluczem z Android Keystore. Dziennik je m
 
 Plik `ha_onboarding_bundle.yaml` domyślnie nie zawiera sekretów. Kopia ustawień jest szyfrowana Twoim hasłem (AES-256-GCM).
 
+Gdy telefon dostanie nowy adres IP, działający strażnik w kilka minut poda go gniazdkom Tasmota, które korzystały z Mosquitto w telefonie. Mimo to zarezerwuj telefonowi stały adres w routerze.
+
 Tasmota i ONVIF używają zwykłego HTTP, więc hasła gniazdek są widoczne dla każdego, kto podsłuchuje Twoją sieć lokalną.
 
 ## Raport urządzeń Home Assistanta
