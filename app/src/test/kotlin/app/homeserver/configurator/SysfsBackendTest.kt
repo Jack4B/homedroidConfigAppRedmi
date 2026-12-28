@@ -25,7 +25,7 @@ class SysfsBackendTest {
     private val settings = SettingsStore(ApplicationProvider.getApplicationContext<TestApp>())
 
     /** Zachowuje się jak zgłoszony telefon: `current_cmd` odcina prąd, a „włącz” go nie przywraca. */
-    private inner class Kernel(val latching: Boolean, val chargeMa: Int = 1500) : RootExecutor {
+    private inner class Kernel(val latching: Boolean, val chargeMa: Int = 1500, val full: Boolean = false) : RootExecutor {
         val nodes = mutableMapOf(CMD to "0 0", SUSPEND to "0")
         var latched = false
         var plugged = true
@@ -44,17 +44,22 @@ class SysfsBackendTest {
         fun read(): BatteryReading {
             val flows = plugged && !latched && nodes[CMD] == "0 0" && nodes[SUSPEND] == "0"
             // Zatrzaśnięty sterownik dalej twierdzi, że ładuje.
-            return BatteryReading(60, 25f, charging = flows || (latched && nodes[SUSPEND] == "0"), plugged = plugged, currentMa = if (flows) chargeMa else -120)
+            val supplied = plugged && nodes[SUSPEND] == "0"
+            return BatteryReading(
+                if (full) 100 else 60, 25f, charging = !full && (flows || (latched && supplied)), plugged = plugged,
+                currentMa = if (flows || (full && supplied)) chargeMa else -120, discharging = !supplied, full = full && supplied,
+            )
         }
     }
 
     private fun backend(k: Kernel) = SysfsBackend(k, settings, k::read, { _, _ -> })
 
-    @Test fun `node that stops but cannot resume is rejected`() = runTest {
+    @Test fun `node that stops but cannot resume is rejected and the next one stays chosen`() = runTest {
         val kernel = Kernel(latching = true)
-        val first = backend(kernel).probe(leavePaused = false).first()
-        assertFalse(first.detail, first.works)
-        assertTrue(first.detail, "nie wznowił" in first.detail)
+        val tests = backend(kernel).probe(leavePaused = false, all = true, cycles = 2)
+        assertEquals(listOf(SUSPEND to true, CMD to false), tests.map { it.node.path to it.works })
+        assertTrue(tests[1].detail, "nie wznowił" in tests[1].detail)
+        assertEquals(SUSPEND, settings.settings.value.sysfsNode)
         assertEquals(setOf(CMD), settings.settings.value.badNodes)
         assertEquals("wszystko wróciło na „ładuj”", mapOf(CMD to "0 0", SUSPEND to "0"), kernel.nodes.toMap())
     }
@@ -63,16 +68,16 @@ class SysfsBackendTest {
         val kernel = Kernel(latching = false)
         assertTrue(backend(kernel).probe(leavePaused = false).single().works)
         assertEquals(1500, kernel.read().currentMa)
-        assertEquals(CMD, settings.settings.value.sysfsNode)
+        assertEquals(SUSPEND, settings.settings.value.sysfsNode)
         assertTrue(backend(kernel).probe(leavePaused = true).single().works)
-        assertEquals("0 1", kernel.nodes[CMD])
+        assertEquals("1", kernel.nodes[SUSPEND])
     }
 
-    @Test fun `tiny current proves nothing`() = runTest {
-        val tests = backend(Kernel(latching = false, chargeMa = 26)).probe(leavePaused = false)
-        assertTrue(tests.none { it.works })
-        assertNull(settings.settings.value.sysfsNode)
-        assertTrue(settings.settings.value.badNodes.isEmpty())
+    @Test fun `full battery still proves the node that cuts the supply`() = runTest {
+        val tests = backend(Kernel(latching = false, chargeMa = 10, full = true)).probe(leavePaused = false, all = true)
+        assertEquals(listOf(true, false), tests.map { it.works })
+        assertTrue(tests[1].detail, "nie widać skutku" in tests[1].detail)
+        assertTrue("brak dowodu to nie awaria", settings.settings.value.badNodes.isEmpty())
     }
 
     @Test fun `forcing distrusts the node only when the charger is connected`() = runTest {

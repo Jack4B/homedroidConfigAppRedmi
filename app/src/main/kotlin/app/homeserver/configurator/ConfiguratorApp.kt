@@ -3,6 +3,7 @@ package app.homeserver.configurator
 import android.app.Application
 import android.content.Context
 import androidx.room.Room
+import app.homeserver.configurator.battery.AutoTune
 import app.homeserver.configurator.battery.BatteryGuard
 import app.homeserver.configurator.battery.BatteryReader
 import app.homeserver.configurator.battery.ChargeController
@@ -113,6 +114,7 @@ class AppContainer(
         rivals.value = found
     }
 
+    val autoTune = AutoTune(context.applicationContext, this)
     val guardReport = GuardReport(context.applicationContext, this)
 
     val autoSetup = AutoSetup(this)

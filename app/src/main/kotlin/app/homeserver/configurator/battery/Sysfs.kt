@@ -19,8 +19,6 @@ object ChargeNodes {
         ChargeNode("$PS/battery/charging_enabled", "1", "0"),
         ChargeNode("$PS/battery/battery_charging_enabled", "1", "0"),
         ChargeNode("$PS/battery/mmi_charging_enable", "1", "0"),
-        // procfs sterownika MediaTek: "<x> 1" wyłącza prąd ładowania
-        ChargeNode("/proc/mtk_battery_cmd/current_cmd", "0 0", "0 1"),
         ChargeNode("/sys/devices/platform/charger/bypass_charger", "0", "1"),
         ChargeNode("/sys/devices/platform/charger/tran_aichg_disable_charger", "0", "1"),
         ChargeNode("/sys/devices/platform/battery/disable_charger", "0", "1"),
@@ -29,6 +27,9 @@ object ChargeNodes {
         ChargeNode("$PS/battery/charge_disabled", "0", "1"),
         ChargeNode("$PS/battery/input_suspend", "0", "1"),
         ChargeNode("$PS/usb/input_suspend", "0", "1"),
+        // procfs sterownika MediaTek: "<x> 1" wyłącza prąd ładowania. Celowo za input_suspend, choć telefon
+        // zostaje przy nim na zasilaniu: na begonia po wielu godzinach pauzy ładowanie nie wróciło.
+        ChargeNode("/proc/mtk_battery_cmd/current_cmd", "0 0", "0 1"),
         ChargeNode("/proc/mtk_battery_cmd/en_power_path", "1", "0"),
     )
 
@@ -41,6 +42,8 @@ object ChargeVerdict {
      * dlatego porównujemy z pomiarem sprzed przełączenia, a nie z zerem.
      */
     fun stopped(before: BatteryReading, after: BatteryReading): Boolean {
+        // Przy pełnej baterii prąd i tak nie płynie, więc dowodem jest dopiero praca na baterii.
+        if (before.full) return after.discharging
         if (!after.charging) return true
         val base = before.currentMa
         if (!before.charging || abs(base) < 100) return false
@@ -50,6 +53,15 @@ object ChargeVerdict {
 
     /** Czy prąd wrócił po ponownym włączeniu. Sam status CHARGING nie wystarcza, bo bywa fałszywy. */
     fun resumed(before: BatteryReading, after: BatteryReading): Boolean = after.charging && !stopped(before, after)
+
+    /** Bateria prawie pełna: zamiast prądu ładowania mierzymy, czy telefon przeszedł na baterię. */
+    fun cutOff(before: BatteryReading, off: BatteryReading): Boolean =
+        !before.discharging && off.discharging && abs(off.currentMa) >= 50
+
+    fun backOnSupply(off: BatteryReading, on: BatteryReading): Boolean {
+        val reversed = on.currentMa != 0 && (on.currentMa > 0) != (off.currentMa > 0)
+        return !on.discharging && (reversed || abs(on.currentMa) <= abs(off.currentMa) / 2)
+    }
 }
 
 /** @property works węzeł zatrzymał ładowanie i umiał je wznowić. */
@@ -84,7 +96,7 @@ class SysfsBackend(
             return write(chosen, false)
         }
         // Brak potwierdzonego węzła: znajdź go teraz, o ile telefon rzeczywiście się ładuje.
-        if (!read().charging) return false
+        if (!read().let { it.charging || it.full }) return false
         val winner = probe(leavePaused = true).firstOrNull { it.works } ?: return false
         log("Potwierdzony węzeł jądra: ${winner.node.path}", false)
         startDeadMan()
@@ -96,15 +108,24 @@ class SysfsBackend(
      * Każdy inny wraca do wartości „ładuj” przed sprawdzeniem następnego.
      *
      * @param retryBad także węzły, które wcześniej zawiodły (test uruchomiony przez użytkownika).
+     * @param all sprawdź wszystkie węzły, a wybierz pierwszy działający.
+     * @param cycles ile razy z rzędu węzeł musi zadziałać.
      */
-    suspend fun probe(leavePaused: Boolean, retryBad: Boolean = false, onProgress: (String) -> Unit = {}): List<NodeTest> {
+    suspend fun probe(
+        leavePaused: Boolean,
+        retryBad: Boolean = false,
+        all: Boolean = false,
+        cycles: Int = 1,
+        onProgress: (String) -> Unit = {},
+    ): List<NodeTest> {
         val results = mutableListOf<NodeTest>()
         for (node in if (retryBad) existing() else usable()) {
-            onProgress("Testuję ${node.path} (do ${TEST_SECONDS + RESUME_SECONDS} s)…")
-            val result = test(node)
+            onProgress("Testuję ${node.path.substringAfterLast('/')} (do ${(TEST_SECONDS + RESUME_SECONDS) * cycles} s)…")
+            val result = test(node, cycles)
+            val first = result.works && results.none { it.works }
             results += result
-            if (result.works) {
-                settings.update { it.copy(sysfsNode = node.id, badNodes = it.badNodes - node.id) }
+            if (result.works) settings.update { it.copy(sysfsNode = if (first) node.id else it.sysfsNode, badNodes = it.badNodes - node.id) }
+            if (first && !all) {
                 if (leavePaused) write(node, false)
                 break
             }
@@ -113,12 +134,22 @@ class SysfsBackend(
         return results
     }
 
-    private suspend fun test(node: ChargeNode): NodeTest {
-        val before = read()
-        if (!before.charging) return NodeTest(node, false, "telefon się nie ładuje, brak punktu odniesienia")
-        if (abs(before.currentMa) < MIN_BASE_MA) {
-            return NodeTest(node, false, "prąd ładowania ${before.currentMa} mA jest za mały, by coś zmierzyć")
+    private suspend fun test(node: ChargeNode, cycles: Int): NodeTest {
+        var result = cycle(node)
+        repeat(cycles - 1) {
+            if (!result.works) return result
+            delay(3_000)
+            result = cycle(node)
         }
+        return result
+    }
+
+    private suspend fun cycle(node: ChargeNode): NodeTest {
+        val before = read()
+        if (!before.plugged || before.discharging) return NodeTest(node, false, "telefon nie jest zasilany z ładowarki, brak punktu odniesienia")
+        // Przy małym prądzie da się jeszcze zauważyć przejście na baterię, a to potrafi tylko odcięcie zasilania.
+        val strong = before.charging && abs(before.currentMa) >= MIN_BASE_MA
+        fun stopped(off: BatteryReading) = if (strong) ChargeVerdict.stopped(before, off) else ChargeVerdict.cutOff(before, off)
         if (!write(node, false)) {
             write(node, true)
             return NodeTest(node, false, "jądro odrzuciło zapis")
@@ -130,17 +161,29 @@ class SysfsBackend(
         }
         write(node, true)
         val detail = "${before.currentMa} mA → ${off.currentMa} mA"
-        if (!ChargeVerdict.stopped(before, off)) return NodeTest(node, false, "$detail, nie zatrzymał")
+        if (!stopped(off)) {
+            return NodeTest(node, false, "$detail, ${if (strong) "nie zatrzymał" else "nie widać skutku przy tak pełnej baterii"}")
+        }
         var on = off
+        var good = 0
         for (second in 1..RESUME_SECONDS) {
             delay(1_000)
             on = read()
-            if (ChargeVerdict.resumed(before, on)) return NodeTest(node, true, "$detail → ${on.currentMa} mA")
+            val back = if (strong) ChargeVerdict.resumed(before, on) else ChargeVerdict.backOnSupply(off, on)
+            // Pojedynczy dobry odczyt może być przypadkowym wahaniem poboru.
+            good = if (back) good + 1 else 0
+            if (good == STEADY_SECONDS) return NodeTest(node, true, "$detail → ${on.currentMa} mA")
         }
-        settings.update { it.copy(badNodes = it.badNodes + node.id) }
+        settings.update { it.copy(badNodes = it.badNodes + node.id, sysfsNode = it.sysfsNode.takeIf { id -> id != node.id }) }
         // Pozostałe węzły też na „ładuj”: test nie może zostawić telefonu bez prądu.
         root.run(forceCommand(existing(), node))
         return NodeTest(node, false, "$detail → ${on.currentMa} mA, nie wznowił")
+    }
+
+    /** Wszystkie znane węzły na „ładuj”, także te przestawione przez inny program. */
+    suspend fun allOn(): Boolean {
+        val sent = root.run(forceCommand(existing(), null)).ok
+        return restoreAll() && sent
     }
 
     private suspend fun write(node: ChargeNode, enabled: Boolean): Boolean {
@@ -198,6 +241,7 @@ class SysfsBackend(
         const val TEST_SECONDS = 10
         const val RESUME_SECONDS = 25
         const val MIN_BASE_MA = 200
+        const val STEADY_SECONDS = 3
         private const val HEARTBEAT = "/data/local/tmp/hdconfig_guard.hb"
         private const val PID = "/data/local/tmp/hdconfig_guard.pid"
         private const val STALE_SECONDS = 180

@@ -47,6 +47,7 @@ class BatteryGuardService : LifecycleService() {
     private var guarding = false
     private var lastSampleAt = 0L
     private var alerted = false
+    private var failingSince: Long? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -116,6 +117,7 @@ class BatteryGuardService : LifecycleService() {
             app.guardStatus.value = status.copy(haOnline = haOnline)
             alertNotCharging(status)
             record(status)
+            rescue(status)
             notify(notificationText(status, haOnline, app.settings.settings.value))
         } catch (e: CancellationException) {
             throw e
@@ -142,6 +144,15 @@ class BatteryGuardService : LifecycleService() {
                     .build(),
             )
         }
+    }
+
+    private suspend fun rescue(status: GuardStatus) {
+        val now = System.currentTimeMillis()
+        failingSince = if (status.notCharging) failingSince ?: now else null
+        val s = app.settings.settings.value
+        if (!s.rebootRescue || !RebootRescue.due(status, failingSince, s.lastRescueAt, now)) return
+        app.settings.update { it.copy(lastRescueAt = now) }
+        app.autoTune.reboot("Bateria ${status.reading?.percent}% i ładowanie nie wraca: uruchamiam telefon ponownie")
     }
 
     private suspend fun record(status: GuardStatus) {
@@ -250,6 +261,7 @@ class BootReceiver : BroadcastReceiver() {
                 context.container.events.info(SelfUpdater.TAG, "Działa wersja ${BuildConfig.VERSION_NAME}")
             }
             BatteryGuardService.sync(context)
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED) context.container.autoTune.finishAfterBoot()
         }
     }
 }

@@ -28,6 +28,8 @@ class BatteryReader(private val context: Context) {
             plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
             currentMa = toMilliamps(raw, micro),
             voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0),
+            discharging = status == BatteryManager.BATTERY_STATUS_DISCHARGING,
+            full = status == BatteryManager.BATTERY_STATUS_FULL,
         )
     }
 

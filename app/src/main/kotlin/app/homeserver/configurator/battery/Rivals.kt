@@ -1,9 +1,18 @@
 package app.homeserver.configurator.battery
 
 /** Inny program, który sam włącza i wyłącza ładowanie. Dwa naraz potrafią odciąć je na dobre. */
-enum class Rival(val label: String, val advice: String) {
-    ACC("Moduł ACC", "Wyłącz go w Magisk → Moduły albo odinstaluj aplikację AccA, potem uruchom telefon ponownie."),
-    LINEAGE("Kontrola ładowania w systemie", "Wyłącz ją: Ustawienia → Bateria → Kontrola ładowania, potem uruchom telefon ponownie."),
+/** @property disable polecenie roota wyłączające program na stałe. */
+enum class Rival(val label: String, val advice: String, val disable: String) {
+    ACC(
+        "Moduł ACC",
+        "Wyłącz go w Magisk → Moduły albo odinstaluj aplikację AccA, potem uruchom telefon ponownie.",
+        "touch /data/adb/modules/acc/disable; [ -x /dev/.vr25/acc/acca ] && /dev/.vr25/acc/acca -D stop",
+    ),
+    LINEAGE(
+        "Kontrola ładowania w systemie",
+        "Wyłącz ją: Ustawienia → Bateria → Kontrola ładowania, potem uruchom telefon ponownie.",
+        "content insert --uri content://lineagesettings/system --bind name:s:charging_control_enabled --bind value:s:0",
+    ),
 }
 
 object Rivals {

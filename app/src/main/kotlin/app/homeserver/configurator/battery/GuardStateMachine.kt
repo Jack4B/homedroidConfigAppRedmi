@@ -43,6 +43,9 @@ data class BatteryReading(
     val plugged: Boolean,
     val currentMa: Int = 0,
     val voltageMv: Int = 0,
+    /** System zgłasza pracę na baterii. Nie jest to zaprzeczenie [charging]: bywa też „pełna” i „nie ładuje”. */
+    val discharging: Boolean = false,
+    val full: Boolean = false,
 )
 
 /**

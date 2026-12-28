@@ -17,6 +17,8 @@ import app.homeserver.configurator.battery.GuardState
 import app.homeserver.configurator.battery.GuardStateMachine
 import app.homeserver.configurator.battery.LedgerStore
 import app.homeserver.configurator.battery.ManualOverride
+import app.homeserver.configurator.battery.GuardStatus
+import app.homeserver.configurator.battery.RebootRescue
 import app.homeserver.configurator.battery.Rival
 import app.homeserver.configurator.battery.Rivals
 import app.homeserver.configurator.battery.SysfsBackend
@@ -299,6 +301,18 @@ class ChargeControllerTest {
 
 class SysfsTest {
     private fun r(ma: Int, charging: Boolean = true) = BatteryReading(50, 30f, charging, true, ma)
+
+    @Test fun `reboot rescue needs a dying phone on a live charger`() {
+        fun status(percent: Int = 15, plugged: Boolean = true, failing: Boolean = true) =
+            GuardStatus(reading = BatteryReading(percent, 25f, charging = true, plugged = plugged), notCharging = failing)
+        val hour = 3_600_000L
+        assertTrue(RebootRescue.due(status(), failingSince = 10 * hour, lastReboot = 0, now = 11 * hour))
+        assertFalse("wyjęty kabel", RebootRescue.due(status(plugged = false), 10 * hour, 0, 11 * hour))
+        assertFalse("jeszcze jest zapas", RebootRescue.due(status(percent = 30), 10 * hour, 0, 11 * hour))
+        assertFalse("ładuje się", RebootRescue.due(status(failing = false), null, 0, 11 * hour))
+        assertFalse("dopiero co", RebootRescue.due(status(), 11 * hour - 60_000, 0, 11 * hour))
+        assertFalse("restart już był", RebootRescue.due(status(), 10 * hour, 8 * hour, 11 * hour))
+    }
 
     @Test fun `verdict handles both current sign conventions`() {
         assertTrue(ChargeVerdict.stopped(r(1500), r(-300)))

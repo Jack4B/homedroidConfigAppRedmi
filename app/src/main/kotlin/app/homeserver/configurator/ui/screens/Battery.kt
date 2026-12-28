@@ -37,6 +37,7 @@ import app.homeserver.configurator.battery.BackendMode
 import app.homeserver.configurator.battery.BatteryGuardService
 import app.homeserver.configurator.battery.GuardConfig
 import app.homeserver.configurator.battery.ManualOverride
+import app.homeserver.configurator.battery.RebootRescue
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.data.BackupCrypto
 import app.homeserver.configurator.data.BackupPayload
@@ -133,6 +134,14 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
         viewModelScope.launch { app.refreshRivals() }
     }
 
+    val needsReboot = app.autoTune.needsReboot
+
+    fun tune() = action("Zaczynam…") { progress -> app.autoTune.run(progress) }
+
+    fun rebootAndFinish() = action("Uruchamiam telefon ponownie…") { app.autoTune.rebootAndFinish() }
+
+    fun setRescue(on: Boolean) = app.settings.update { it.copy(rebootRescue = on) }
+
     fun setAutoUpdate(on: Boolean) = app.settings.update { it.copy(autoUpdate = on) }
 
     fun updateApp() = action("Sprawdzam wydania…") { progress -> app.updater.update(manual = true, progress = progress) }
@@ -151,7 +160,7 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
         // Węzeł jądra i nazwa pakietu opisują konkretny telefon; po przeniesieniu trzeba je ustalić od nowa.
         app.settings.update { old ->
             payload.settings.copy(
-                sysfsNode = old.sysfsNode, badNodes = old.badNodes, nodeTest = old.nodeTest, homedroidPackage = old.homedroidPackage, guard = payload.settings.guard.normalized(),
+                sysfsNode = old.sysfsNode, badNodes = old.badNodes, nodeTest = old.nodeTest, tuneAfterBoot = false, lastTune = old.lastTune, lastRescueAt = old.lastRescueAt, homedroidPackage = old.homedroidPackage, guard = payload.settings.guard.normalized(),
             )
         }
         app.secrets.all().keys.forEach { app.secrets.put(it, null) }
@@ -173,6 +182,7 @@ fun BatteryScreen(vm: BatteryViewModel) {
     val events by vm.events.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val result by vm.result.collectAsStateWithLifecycle()
+    val needsReboot by vm.needsReboot.collectAsStateWithLifecycle()
     val rivals by vm.rivals.collectAsStateWithLifecycle()
     var password by remember { mutableStateOf("") }
     var allEvents by remember { mutableStateOf(false) }
@@ -206,6 +216,22 @@ fun BatteryScreen(vm: BatteryViewModel) {
                         FilterChip(settings.manualOverride == o, { vm.setOverride(o) }, { Text(o.label) }, enabled = settings.guardEnabled)
                     }
                 }
+            }
+        }
+        item {
+            Section("Sprawdź i ustaw wszystko") {
+                Note("Wyłącza inne programy od ładowania, sprawdza przełączniki jądra i włącza strażnika. Podłącz ładowarkę; potrwa do 5 minut.")
+                Button(onClick = vm::tune, enabled = idle) { Text("Sprawdź i ustaw wszystko") }
+                busy?.let { LinearProgressIndicator(Modifier.fillMaxWidth()); Note(it) }
+                if (idle) settings.lastTune?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                if (needsReboot) {
+                    Button(onClick = vm::rebootAndFinish, enabled = idle) { Text("Uruchom ponownie i dokończ") }
+                }
+                SwitchRow(
+                    "Ratunkowy restart",
+                    "Poniżej ${RebootRescue.PERCENT}%, gdy ładowarka jest podłączona, a ładowanie nie wraca. Najwyżej raz na 6 godzin.",
+                    settings.rebootRescue, vm::setRescue,
+                )
             }
         }
         item { Thresholds(settings.guard, vm::setConfig) }

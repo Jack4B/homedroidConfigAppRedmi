@@ -34,6 +34,11 @@ data class AppSettings(
     /** Encja HA użyta w wygenerowanej automatyzacji webhooka. */
     val chargerSwitchEntity: String = "",
     val autoUpdate: Boolean = true,
+    /** Dokończ ustawianie ładowania po najbliższym starcie telefonu. */
+    val tuneAfterBoot: Boolean = false,
+    val lastTune: String? = null,
+    val rebootRescue: Boolean = true,
+    val lastRescueAt: Long = 0,
 )
 
 /**

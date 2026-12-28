@@ -39,9 +39,12 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("Do przywrócenia: ${app.settings.ledger.let { it.pausedBy.map(BackendId::label) + it.touchedNodes }.ifEmpty { listOf("nic") }.joinToString()}")
             appendLine("Root: ${yes(rooted)}, zwolniona z oszczędzania baterii: ${yes(ignoresOptimizations())}, ograniczona w tle: ${yes(restricted())}")
             appendLine()
+            appendLine("== OSTATNIE USTAWIANIE")
+            appendLine(s.lastTune ?: "jeszcze nie uruchomiono")
+            appendLine()
             appendLine("== BATERIA TERAZ")
             val r = app.batteryReader.read()
-            appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, ładuje się: ${yes(r.charging)}, zasilanie: ${yes(r.plugged)}")
+            appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, ładuje się: ${yes(r.charging)}, zasilanie: ${yes(r.plugged)}, praca na baterii: ${yes(r.discharging)}, pełna: ${yes(r.full)}")
             appendLine()
             appendLine("== JĄDRO")
             appendLine(if (rooted) app.root.run(SCRIPT).out.joinToString("\n").ifBlank { "brak odpowiedzi" } else "brak roota, nie można odczytać")
@@ -74,7 +77,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
         Build.VERSION.SDK_INT >= 28 && context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
 
     companion object {
-        private val TAGS = setOf("Battery Guard", "Test jądra", SelfUpdater.TAG)
+        private val TAGS = setOf("Battery Guard", "Test jądra", SelfUpdater.TAG, AutoTune.TAG)
         private const val GAP_MS = 10 * 60_000L
 
         /** Tylko odczyt. Numer seryjny baterii jest pomijany; moduły Magiska mogą same sterować ładowaniem. */

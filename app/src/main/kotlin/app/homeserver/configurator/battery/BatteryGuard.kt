@@ -150,7 +150,8 @@ class BatteryGuard(
         // Część jąder nadal zgłasza CHARGING, choć prąd już nie płynie. Prąd w spoczynku i przy lekkim
         // ładowaniu bywa podobny, dlatego po wstrzymaniu liczy się tylko rosnący poziom.
         val percent = reading.percent ?: 0
-        val flowing = reading.charging && (!paused || percent > pausedLevel)
+        // „Pełna” znaczy, że telefon nadal stoi na ładowarce; strażnik ma go wtedy rozładować do progu.
+        val flowing = reading.full || (reading.charging && (!paused || percent > pausedLevel))
         if (paused) pausedLevel = minOf(pausedLevel, percent)
         if (paused && flowing) {
             // Ponowne podłączenie kabla potrafi zresetować węzeł jądra.
