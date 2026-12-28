@@ -135,6 +135,21 @@ class SysfsBackend(
         return ok
     }
 
+    /**
+     * Przywraca „ładuj” na wszystkich znanych węzłach, a wybrany dodatkowo przełącza wył. → wł.
+     * Część sterowników wznawia ładowanie dopiero po zmianie wartości, a nie po jej powtórzeniu.
+     */
+    override suspend fun forceCharging(): Boolean {
+        val nodes = existing()
+        if (nodes.isEmpty()) return restoreAll()
+        val chosen = ChargeNodes.byId(settings.settings.value.sysfsNode)?.takeIf { it in nodes }
+        if (chosen != null) settings.ledger = settings.ledger.let { it.copy(touchedNodes = it.touchedNodes + chosen.id) }
+        // Jedno polecenie: powłoka dokończy je i włączy ładowanie, nawet gdy aplikacja zniknie w połowie.
+        val commands = forceCommand(nodes, chosen)
+        val sent = root.run(commands).ok
+        return restoreAll() && sent
+    }
+
     /** Wołane przy każdym obiegu pętli strażnika podczas pauzy. */
     suspend fun heartbeat() {
         root.run("touch $HEARTBEAT")
@@ -154,6 +169,14 @@ class SysfsBackend(
         private const val HEARTBEAT = "/data/local/tmp/hdconfig_guard.hb"
         private const val PID = "/data/local/tmp/hdconfig_guard.pid"
         private const val STALE_SECONDS = 180
+
+        fun forceCommand(nodes: List<ChargeNode>, chosen: ChargeNode?): String {
+            fun set(node: ChargeNode, value: String) = "echo ${shQuote(value)} > ${node.path}"
+            val cycle = chosen?.let { listOf(set(it, it.off), "sleep 2", set(it, it.on)) }.orEmpty()
+            // Węzły spoza wybranego bywają tylko do odczytu, więc ich błąd nie przerywa wznawiania.
+            return (nodes.filter { it != chosen }.map { "${set(it, it.on)} 2>/dev/null" } + cycle + listOfNotNull("true".takeIf { chosen == null }))
+                .joinToString("; ")
+        }
 
         fun deadManCommand(nodes: List<ChargeNode>): String {
             val restore = nodes.joinToString("; ") { "echo \"${it.on}\" > ${it.path}" }.ifEmpty { "true" }

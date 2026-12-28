@@ -10,19 +10,24 @@ import app.homeserver.configurator.battery.ChargeController
 import app.homeserver.configurator.battery.ChargeNodes
 import app.homeserver.configurator.battery.ChargeVerdict
 import app.homeserver.configurator.battery.GuardConfig
+import app.homeserver.configurator.battery.ChargeNode
 import app.homeserver.configurator.battery.GuardPhase
+import app.homeserver.configurator.battery.GuardReport
 import app.homeserver.configurator.battery.GuardState
 import app.homeserver.configurator.battery.GuardStateMachine
 import app.homeserver.configurator.battery.LedgerStore
 import app.homeserver.configurator.battery.ManualOverride
 import app.homeserver.configurator.battery.SysfsBackend
 import app.homeserver.configurator.data.AppSettings
+import app.homeserver.configurator.data.BatterySample
 import app.homeserver.configurator.data.ChargeLedger
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 class GuardStateMachineTest {
@@ -90,11 +95,20 @@ private class FakeBackend(
     var effective: Boolean = true,
 ) : ChargeBackend {
     val calls = mutableListOf<Boolean>()
+    /** Zwykłe „włącz” jest przyjmowane, ale prąd rusza dopiero po wymuszeniu. */
+    var needsForce = false
+    var forced = 0
     override suspend fun isAvailable() = available
+    override suspend fun forceCharging(): Boolean {
+        forced++
+        if (!accepts) return false
+        phone.cut -= id
+        return true
+    }
     override suspend fun setCharging(enabled: Boolean): Boolean {
         calls += enabled
         if (!accepts) return false
-        if (enabled) phone.cut -= id else if (effective) phone.cut += id
+        if (enabled) { if (!needsForce) phone.cut -= id } else if (effective) phone.cut += id
         return true
     }
 }
@@ -180,6 +194,58 @@ class ChargeControllerTest {
         assertTrue(phone.reading.charging)
     }
 
+    private suspend fun ticks(n: Int) = (1..n).map { guard.tick() }
+
+    @Test fun `resume that was accepted but had no effect is forced`() = runTest {
+        guard.tick()
+        sysfs.needsForce = true
+        phone.percent = 40
+        guard.tick()
+        assertFalse("polecenie przyjęte, prąd nie płynie", phone.reading.charging)
+        ticks(2)
+        assertEquals(1, sysfs.forced)
+        assertTrue(phone.reading.charging)
+        val after = guard.tick()
+        assertFalse(after.paused || after.notCharging)
+        assertEquals(null, after.problem)
+    }
+
+    @Test fun `alarm is raised when charging cannot be restored and clears afterwards`() = runTest {
+        phone.percent = 38
+        phone.cut += BackendId.WEBHOOK // np. wyjęta ładowarka: żaden dostępny sposób nie pomaga
+        hook.available = false
+        assertFalse(ticks(11).any { it.notCharging })
+        val status = guard.tick()
+        assertTrue(status.notCharging)
+        assertTrue(status.problem!!.contains("nie ładuje"))
+        assertTrue("ponawianie co minutę, nie co obieg", sysfs.forced in 3..4)
+        phone.cut.clear()
+        assertFalse(guard.tick().notCharging)
+    }
+
+    @Test fun `falling level exposes a false charging status`() = runTest {
+        phone.percent = 45
+        ticks(3)
+        assertEquals(0, sysfs.forced)
+        phone.percent = 43
+        val status = guard.tick()
+        assertEquals(1, sysfs.forced)
+        assertTrue(status.notCharging && status.problem!!.contains("spada"))
+        phone.percent = 44
+        assertFalse(guard.tick().notCharging)
+    }
+
+    @Test fun `normal pause and full battery never raise the alarm`() = runTest {
+        ticks(20).forEach { assertFalse(it.notCharging) }
+        assertEquals(0, sysfs.forced)
+        settings = settings.copy(manualOverride = ManualOverride.CHARGE)
+        phone.percent = 100
+        guard.tick()
+        phone.cut += BackendId.WEBHOOK
+        hook.available = false
+        ticks(20).forEach { assertFalse(it.notCharging) }
+    }
+
     @Test fun `read error during pause gives power back`() = runTest {
         guard.tick()
         phone.percent = null
@@ -238,6 +304,31 @@ class SysfsTest {
     @Test fun `every node has opposite values and unique path`() {
         assertEquals(ChargeNodes.all.size, ChargeNodes.all.map { it.path }.toSet().size)
         assertTrue(ChargeNodes.all.all { it.on != it.off })
+    }
+
+    @Test fun `force command cycles the chosen node and leaves everything on`() {
+        val dir = Files.createTempDirectory("nodes").toFile()
+        val nodes = listOf("a" to ("1" to "0"), "b" to ("0 0" to "0 1")).map { (name, v) -> ChargeNode("$dir/$name", v.first, v.second) }
+        val missing = ChargeNode("$dir/brak/x", "1", "0")
+        val command = SysfsBackend.forceCommand(nodes + missing, nodes[1])
+        val process = ProcessBuilder("sh", "-c", command).start()
+        assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        assertEquals(0, process.exitValue())
+        assertEquals(listOf("1", "0 0"), nodes.map { File(it.path).readText().trim() })
+        assertTrue(command.indexOf("'0 1'") in 0 until command.lastIndexOf("'0 0'"))
+        dir.deleteRecursively()
+    }
+
+    @Test fun `report script is valid shell and changes nothing`() {
+        assertFalse(GuardReport.SCRIPT.replace("2>/dev/null", "").replace("2>&1", "").contains('>'))
+        assertEquals(0, ProcessBuilder("sh", "-n", "-c", GuardReport.SCRIPT).start().waitFor())
+    }
+
+    @Test fun `report keeps turning points and marks gaps`() {
+        fun s(min: Int, percent: Int, charging: Boolean = false) = BatterySample(min * 60_000L, percent, 30f, 0, charging)
+        val out = GuardReport.condense(listOf(s(0, 50), s(1, 50), s(2, 49), s(3, 48), s(4, 48), s(60, 20), s(61, 20, true)))
+        assertEquals(listOf(0L, 3L, 4L, 60L, 61L), out.map { it.first.timestamp / 60_000 })
+        assertEquals(listOf(60L), out.filter { it.second }.map { it.first.timestamp / 60_000 })
     }
 
     @Test fun `dead man command is valid shell`() {

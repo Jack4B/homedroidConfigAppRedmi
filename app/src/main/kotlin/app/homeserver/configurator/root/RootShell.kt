@@ -3,6 +3,8 @@ package app.homeserver.configurator.root
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 data class ShellResult(val ok: Boolean, val out: List<String>, val err: List<String>) {
     val text: String get() = (out + err).joinToString("\n").trim()
@@ -10,7 +12,9 @@ data class ShellResult(val ok: Boolean, val out: List<String>, val err: List<Str
 
 interface RootExecutor {
     suspend fun isRoot(): Boolean
-    suspend fun run(command: String): ShellResult
+
+    /** Po przekroczeniu czasu powłoka jest zamykana, a następne polecenie dostaje nową. */
+    suspend fun run(command: String, timeoutSeconds: Long = 30): ShellResult
 }
 
 /** Powłoka `su` przez libsu; działa z Magiskiem, KernelSU i APatch. */
@@ -26,10 +30,15 @@ class LibsuExecutor : RootExecutor {
         }
     }
 
-    override suspend fun run(command: String): ShellResult = withContext(Dispatchers.IO) {
+    override suspend fun run(command: String, timeoutSeconds: Long): ShellResult = withContext(Dispatchers.IO) {
+        // Zapamiętana powłoka bez roota odrzucałaby każde polecenie; isRoot() ją zamyka i prosi o nową.
+        if (!isRoot()) return@withContext ShellResult(false, emptyList(), listOf("Brak roota"))
         try {
-            val r = Shell.cmd(command).exec()
+            val r = Shell.cmd(command).enqueue().get(timeoutSeconds, TimeUnit.SECONDS)
             ShellResult(r.isSuccess, r.out.toList(), r.err.toList())
+        } catch (_: TimeoutException) {
+            runCatching { Shell.getCachedShell()?.close() }
+            ShellResult(false, emptyList(), listOf("Powłoka roota nie odpowiedziała w $timeoutSeconds s"))
         } catch (e: Exception) {
             ShellResult(false, emptyList(), listOf(e.message ?: "Błąd powłoki"))
         }

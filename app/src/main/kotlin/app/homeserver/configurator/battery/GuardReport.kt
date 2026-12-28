@@ -1,0 +1,96 @@
+package app.homeserver.configurator.battery
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
+import app.homeserver.configurator.AppContainer
+import app.homeserver.configurator.BuildConfig
+import app.homeserver.configurator.core.Redactor
+import app.homeserver.configurator.data.BatterySample
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Tekst do przekazania osobie, która szuka przyczyny problemów z ładowaniem. Niczego nie zmienia w telefonie. */
+class GuardReport(private val context: Context, private val app: AppContainer) {
+    private val time = SimpleDateFormat("d.MM HH:mm:ss", Locale.ROOT)
+
+    suspend fun build(): String {
+        val now = System.currentTimeMillis()
+        val s = app.settings.settings.value
+        val cfg = s.guard.normalized()
+        val status = app.guardStatus.value
+        val rooted = app.root.isRoot()
+        val text = buildString {
+            appendLine("RAPORT STRAŻNIKA BATERII ${time.format(Date(now))}")
+            appendLine("Aplikacja ${BuildConfig.VERSION_NAME}, ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE}")
+            appendLine("Telefon działa od: ${time.format(Date(now - SystemClock.elapsedRealtime()))}")
+            appendLine()
+            appendLine("== STRAŻNIK")
+            appendLine("Włączony: ${yes(s.guardEnabled)}, pętla działa: ${yes(status.running)}, próba na sucho: ${yes(s.dryRun)}")
+            appendLine("Progi: ${cfg.startPercent}-${cfg.stopPercent}%, limit ${cfg.maxTemp}°C, wznowienie ${cfg.resumeTemp}°C, ręcznie: ${s.manualOverride.label}")
+            appendLine("Faza: ${status.state.phase.label}, wstrzymane: ${yes(status.paused)}, problem: ${status.problem ?: "brak"}")
+            appendLine("Tryb: ${s.backendMode.label}, czynny sposób: ${status.backend?.label ?: "brak"}")
+            appendLine("Węzeł jądra: ${s.sysfsNode ?: "niepotwierdzony"}")
+            appendLine("Gniazdko Tasmota: ${yes(s.chargerPlugIp != null)}, webhook HA: ${yes(app.secrets.get("ha.webhook") != null)}")
+            appendLine("Do przywrócenia: ${app.settings.ledger.let { it.pausedBy.map(BackendId::label) + it.touchedNodes }.ifEmpty { listOf("nic") }.joinToString()}")
+            appendLine("Root: ${yes(rooted)}, zwolniona z oszczędzania baterii: ${yes(ignoresOptimizations())}, ograniczona w tle: ${yes(restricted())}")
+            appendLine()
+            appendLine("== BATERIA TERAZ")
+            val r = app.batteryReader.read()
+            appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, ładuje się: ${yes(r.charging)}, zasilanie: ${yes(r.plugged)}")
+            appendLine()
+            appendLine("== JĄDRO")
+            appendLine(if (rooted) app.root.run(SCRIPT).out.joinToString("\n").ifBlank { "brak odpowiedzi" } else "brak roota, nie można odczytać")
+            appendLine()
+            appendLine("== POZIOM BATERII (ostatnie 48 godz.)")
+            val samples = condense(app.db.battery().since(now - 48 * 3_600_000L))
+            if (samples.isEmpty()) appendLine("brak zapisów")
+            samples.takeLast(150).forEach { (sample, gap) ->
+                if (gap) appendLine("   --- przerwa w zapisach ---")
+                appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%  ${sample.temperature}°C  ${sample.currentMa} mA  ${if (sample.charging) "ładuje" else "nie ładuje"}")
+            }
+            appendLine()
+            appendLine("== DZIENNIK")
+            app.db.events().recent(1_000).filter { it.tag in TAGS }.take(150).asReversed().forEach {
+                appendLine("${time.format(Date(it.timestamp))} ${if (it.error) "[błąd] " else ""}${it.message}")
+            }
+        }
+        return Redactor.clean(text)
+    }
+
+    private fun yes(value: Boolean) = if (value) "tak" else "nie"
+
+    private fun ignoresOptimizations() =
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+
+    private fun restricted() =
+        Build.VERSION.SDK_INT >= 28 && context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
+
+    companion object {
+        private val TAGS = setOf("Battery Guard", "Test jądra")
+        private const val GAP_MS = 10 * 60_000L
+
+        /** Tylko odczyt. Numer seryjny baterii jest pomijany; moduły Magiska mogą same sterować ładowaniem. */
+        val SCRIPT = ChargeNodes.all.joinToString("; ") { "[ -e ${it.path} ] && echo \"${it.path} = \$(cat ${it.path} 2>&1 | head -n 3 | tr '\\n' ' ')\"" } +
+            "; for d in /sys/class/power_supply/*; do echo \"[\${d##*/}]\"; grep -v -i serial \$d/uevent 2>/dev/null | sed 's/^POWER_SUPPLY_//' | tr '\\n' ' '; echo; done" +
+            "; echo \"Moduły Magiska: \$(ls /data/adb/modules 2>/dev/null | tr '\\n' ' ')\"" +
+            "; echo \"Powód startu: \$(getprop ro.boot.bootreason) / \$(getprop sys.boot.reason)\"; true"
+
+        /** Zostawia zmiany o co najmniej 2 punkty, zmiany stanu ładowania i brzegi przerw w zapisach. */
+        fun condense(samples: List<BatterySample>): List<Pair<BatterySample, Boolean>> {
+            val out = mutableListOf<Pair<BatterySample, Boolean>>()
+            samples.forEachIndexed { i, s ->
+                val last = out.lastOrNull()?.first
+                val gap = i > 0 && s.timestamp - samples[i - 1].timestamp > GAP_MS
+                if (gap && last != samples[i - 1]) out += samples[i - 1] to false
+                if (last == null || gap || i == samples.lastIndex || s.charging != last.charging || kotlin.math.abs(s.percent - last.percent) >= 2) {
+                    out += s to gap
+                }
+            }
+            return out
+        }
+    }
+}

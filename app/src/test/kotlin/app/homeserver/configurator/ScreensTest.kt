@@ -41,7 +41,7 @@ class MemorySecrets(vararg initial: Pair<String, String>) : SecretStore {
 
 private object NoRoot : RootExecutor {
     override suspend fun isRoot() = false
-    override suspend fun run(command: String) = ShellResult(false, emptyList(), emptyList())
+    override suspend fun run(command: String, timeoutSeconds: Long) = ShellResult(false, emptyList(), emptyList())
 }
 
 class TestApp : ConfiguratorApp() {
@@ -145,6 +145,15 @@ class ScreensTest {
         open(Routes.ONBOARDING)
         rule.onNodeWithText("Dodawanie do Home Assistanta").assertIsDisplayed()
         shot("onboarding")
+    }
+
+    @Test fun `guard report lists history without secrets`() = runBlocking {
+        container.secrets.put("ha.webhook", "tajny-webhook-123")
+        container.db.battery().insert(BatterySample(System.currentTimeMillis(), 37, 31f, -250, false))
+        container.settings.update { it.copy(chargerPlugIp = "10.9.8.7") }
+        val text = container.guardReport.build()
+        assertTrue(text, listOf("== STRAŻNIK", "== JĄDRO", "37%", "webhook HA: tak", "Gniazdko Tasmota: tak").all { it in text })
+        assertTrue(text, "tajny-webhook-123" !in text && "10.9.8.7" !in text)
     }
 
     @Test fun `battery shows history chart`() {

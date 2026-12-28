@@ -12,6 +12,8 @@ data class GuardStatus(
     val paused: Boolean = false,
     val haOnline: Boolean = false,
     val problem: String? = null,
+    /** Ładowanie jest dozwolone, a mimo ponawiania bateria nadal się nie ładuje. */
+    val notCharging: Boolean = false,
 )
 
 /** Jeden obieg strażnika: odczyt → decyzja → wykonanie → kontrola skutku. */
@@ -29,6 +31,13 @@ class BatteryGuard(
     private var beforePause: BatteryReading? = null
     private var startNeeded = true
     private var problem: String? = null
+
+    // Kontrola skutku wznowienia; liczniki żyją tylko w czasie, gdy ładowanie jest dozwolone.
+    private var idleTicks = 0
+    private var peak: Int? = null
+    private var drainingFrom: Int? = null
+    private var awaitingCurrent = false
+    private var alarm = false
 
     suspend fun tick(): GuardStatus = lock.withLock {
         val cfg = settings()
@@ -54,30 +63,89 @@ class BatteryGuard(
             if (state.phase != previous) log("[DRY-RUN] ładowanie: ${if (state.phase.allowsCharging) "włącz" else "wyłącz"}", false)
             paused = false
             problem = null
+            resetResumeCheck()
         } else if (state.phase.allowsCharging) {
-            allow(reading, cfg)
+            allow(reading)
         } else {
             hold(reading, cfg)
         }
-        GuardStatus(true, state, reading, controller.active, paused, problem = problem)
+        GuardStatus(true, state, reading, controller.active, paused, problem = problem, notCharging = alarm)
     }
 
-    private suspend fun allow(reading: BatteryReading, cfg: AppSettings) {
+    private suspend fun allow(reading: BatteryReading) {
         val failsafe = state.phase == GuardPhase.FAILSAFE_CRITICAL || state.phase == GuardPhase.FAILSAFE_ERROR
-        val stuck = !reading.charging && (reading.percent ?: 0) <= cfg.guard.startPercent
-        if (paused || controller.hasPendingRestore() || (stuck && failsafe)) {
-            val wasPaused = paused || controller.hasPendingRestore()
-            val ok = controller.resume(everything = failsafe)
-            paused = !ok
-            problem = if (ok) null else "Nie udało się wznowić ładowania"
-            if (ok && wasPaused) log("Ładowanie wznowione", false)
-        } else {
-            problem = null
-        }
         chargingWhilePaused = 0
+        val idle = observe(reading)
+        val owed = paused || controller.hasPendingRestore()
+        val insist = idleTicks >= CONFIRM_TICKS && (idleTicks - CONFIRM_TICKS) % RETRY_TICKS == 0
+        if (insist) {
+            if (idleTicks == CONFIRM_TICKS) {
+                log("Ładowanie jest dozwolone, ale bateria się nie ładuje (${describe(reading)}); wymuszam", true)
+            }
+            paused = !controller.resume(everything = true, force = true)
+            awaitingCurrent = true
+        } else if (owed || (failsafe && idle && idleTicks == 1)) {
+            paused = !controller.resume(everything = failsafe)
+            if (!paused && owed) log("Wysłano polecenie wznowienia ładowania, sprawdzam skutek", false)
+            awaitingCurrent = true
+        }
+        if (awaitingCurrent && !idle && drainingFrom == null && !paused) {
+            awaitingCurrent = false
+            log("Ładowanie potwierdzone (${describe(reading)})", false)
+        }
+        val wasAlarm = alarm
+        alarm = idleTicks >= ALARM_TICKS || drainingFrom != null
+        if (alarm && !wasAlarm) log("Bateria nadal się nie ładuje mimo ponawiania (${describe(reading)})", true)
+        problem = when {
+            drainingFrom != null -> "Bateria spada mimo ładowania. Sprawdź ładowarkę i kabel"
+            alarm -> "Telefon się nie ładuje! Sprawdź ładowarkę, kabel i gniazdko"
+            paused -> "Nie udało się wznowić ładowania"
+            idleTicks >= CONFIRM_TICKS -> "Ładowanie nie ruszyło, ponawiam"
+            else -> null
+        }
     }
+
+    /**
+     * Czy bateria faktycznie nie przyjmuje prądu. Samemu statusowi nie można ufać: część jąder zgłasza
+     * CHARGING także przy odciętym ładowaniu, dlatego liczy się również spadający poziom.
+     */
+    private suspend fun observe(reading: BatteryReading): Boolean {
+        val percent = reading.percent
+        if (percent != null && percent >= FULL_PERCENT) {
+            resetResumeCheck()
+            return false
+        }
+        drainingFrom?.let { if (percent != null && percent > it) drainingFrom = null }
+        val top = maxOf(peak ?: 0, percent ?: 0)
+        peak = top
+        val falling = percent != null && reading.charging && percent <= top - DRAIN_PERCENT
+        if (falling) {
+            log("Poziom spadł z $top% do $percent%, choć system zgłasza ładowanie; wymuszam", true)
+            controller.resume(everything = true, force = true)
+            awaitingCurrent = true
+            peak = percent
+            drainingFrom = percent
+        }
+        val idle = !reading.charging
+        idleTicks = if (idle) idleTicks + 1 else 0
+        // Spadek bez statusu ładowania obsługuje licznik obiegów, a nie wykrywanie fałszywego statusu.
+        if (idle) peak = percent
+        return idle
+    }
+
+    private fun resetResumeCheck() {
+        idleTicks = 0
+        peak = null
+        drainingFrom = null
+        awaitingCurrent = false
+        alarm = false
+    }
+
+    private fun describe(r: BatteryReading) =
+        "${r.percent ?: "?"}%, ${r.currentMa} mA, zasilanie: ${if (r.plugged) "jest" else "brak"}"
 
     private suspend fun hold(reading: BatteryReading, cfg: AppSettings) {
+        resetResumeCheck()
         // Część jąder nadal zgłasza CHARGING, choć prąd już nie płynie; liczy się pomiar.
         val flowing = reading.charging && (!paused || beforePause?.let { ChargeVerdict.stopped(it, reading) } != true)
         if (paused && flowing) {
@@ -109,6 +177,18 @@ class BatteryGuard(
         paused = !ok
         state = GuardState()
         startNeeded = true
+        resetResumeCheck()
         ok
+    }
+
+    private companion object {
+        /** Status baterii zmienia się z opóźnieniem, więc jeden obieg (15 s) bez prądu to jeszcze nie awaria. */
+        const val CONFIRM_TICKS = 2
+        /** Ponawianie co minutę. */
+        const val RETRY_TICKS = 4
+        const val ALARM_TICKS = 12
+        const val DRAIN_PERCENT = 2
+        /** Powyżej tego poziomu ładowarka sama kończy pracę. */
+        const val FULL_PERCENT = 95
     }
 }

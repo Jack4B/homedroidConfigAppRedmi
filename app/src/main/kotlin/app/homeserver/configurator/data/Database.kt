@@ -94,6 +94,9 @@ interface BatteryDao {
     @Query("SELECT * FROM battery_samples WHERE timestamp >= :since ORDER BY timestamp")
     fun observeSince(since: Long): Flow<List<BatterySample>>
 
+    @Query("SELECT * FROM battery_samples WHERE timestamp >= :since ORDER BY timestamp")
+    suspend fun since(since: Long): List<BatterySample>
+
     @Query("DELETE FROM battery_samples WHERE timestamp < :before")
     suspend fun prune(before: Long)
 }
@@ -105,6 +108,9 @@ interface EventDao {
 
     @Query("SELECT * FROM events ORDER BY id DESC LIMIT :limit")
     fun observe(limit: Int = 200): Flow<List<EventEntity>>
+
+    @Query("SELECT * FROM events ORDER BY id DESC LIMIT :limit")
+    suspend fun recent(limit: Int): List<EventEntity>
 
     @Query("DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - 1000")
     suspend fun prune()

@@ -1,6 +1,7 @@
 package app.homeserver.configurator.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -109,6 +110,17 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
             winner != null -> ActionResult(true, "Działa ${winner.node.path} (${winner.detail}). Ładowanie przywrócone.")
             else -> ActionResult(false, "Sprawdzono ${tests.size} węzłów, żaden nie zatrzymał ładowania. Użyj gniazdka Tasmota")
         }
+    }
+
+    fun report(context: android.content.Context) = action("Zbieram dane o ładowaniu…") {
+        val text = app.guardReport.build()
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "Raport strażnika baterii").putExtra(Intent.EXTRA_TEXT, text)
+        withContext(Dispatchers.Main) {
+            copy(context, text, sensitive = false)
+            context.startActivity(Intent.createChooser(send, "Wyślij raport").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        ActionResult(true, "Raport jest też w schowku")
     }
 
     fun export(uri: Uri, password: String) = action("Szyfruję kopię…") {
@@ -228,6 +240,8 @@ fun BatteryScreen(vm: BatteryViewModel) {
         }
         item {
             Section("Dziennik") {
+                Note("Raport zbiera historię, dziennik i stan ładowania w jądrze. Nie zawiera haseł ani adresów.")
+                OutlinedButton(onClick = { vm.report(context) }, enabled = idle) { Text("Wyślij raport") }
                 if (events.isEmpty()) Note("Brak zdarzeń.")
                 val format = remember { SimpleDateFormat("d.MM HH:mm:ss", Locale.getDefault()) }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

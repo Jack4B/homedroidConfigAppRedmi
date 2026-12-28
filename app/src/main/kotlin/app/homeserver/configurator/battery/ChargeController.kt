@@ -23,6 +23,9 @@ interface ChargeBackend {
 
     /** `true`, gdy polecenie zostało przyjęte. O skutku decyduje dopiero pomiar baterii. */
     suspend fun setCharging(enabled: Boolean): Boolean
+
+    /** Mocniejsze wznowienie, gdy zwykłe polecenie zostało przyjęte, a prąd nie popłynął. */
+    suspend fun forceCharging(): Boolean = setCharging(true)
 }
 
 interface LedgerStore {
@@ -67,14 +70,17 @@ class ChargeController(
         return false
     }
 
-    /** @param everything także backendy, których nie ma w rejestrze (start usługi, failsafe). */
-    suspend fun resume(everything: Boolean): Boolean {
+    /**
+     * @param everything także backendy, których nie ma w rejestrze (start usługi, failsafe).
+     * @param force zwykłe wznowienie nie dało skutku; użyj [ChargeBackend.forceCharging].
+     */
+    suspend fun resume(everything: Boolean, force: Boolean = false): Boolean {
         val recorded = store.ledger.let { if (it.touchedNodes.isEmpty()) it.pausedBy else it.pausedBy + BackendId.SYSFS }
         var ok = true
         for (backend in backends) {
             val required = backend.id in recorded
             if (!required && !(everything && backend.isAvailable())) continue
-            if (attempt(backend, true)) {
+            if (attempt(backend, true, force)) {
                 clear(backend.id)
             } else if (required) {
                 ok = false
@@ -99,9 +105,9 @@ class ChargeController(
         store.ledger = store.ledger.let { it.copy(pausedBy = it.pausedBy - id) }
     }
 
-    private suspend fun attempt(backend: ChargeBackend, enabled: Boolean): Boolean {
+    private suspend fun attempt(backend: ChargeBackend, enabled: Boolean, force: Boolean = false): Boolean {
         repeat(ATTEMPTS) { i ->
-            if (backend.setCharging(enabled)) return true
+            if (if (force) backend.forceCharging() else backend.setCharging(enabled)) return true
             if (i < ATTEMPTS - 1) delay(retryDelayMs)
         }
         return false

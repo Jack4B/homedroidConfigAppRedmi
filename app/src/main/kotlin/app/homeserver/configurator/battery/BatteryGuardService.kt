@@ -44,6 +44,7 @@ class BatteryGuardService : LifecycleService() {
     /** `false`, gdy pętla służy tylko do przywrócenia ładowania po wyłączeniu strażnika. */
     private var guarding = false
     private var lastSampleAt = 0L
+    private var alerted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -110,13 +111,33 @@ class BatteryGuardService : LifecycleService() {
             val status = app.guard.tick()
             val haOnline = app.isHaOnline()
             app.guardStatus.value = status.copy(haOnline = haOnline)
+            alertNotCharging(status)
             record(status)
             notify(notificationText(status, haOnline, app.settings.settings.value))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             app.events.error("Battery Guard", "Błąd obiegu: ${e.message ?: e.javaClass.simpleName}; włączam ładowanie")
-            app.guard.shutdown()
+            // Wyjątek stąd zakończyłby pętlę strażnika; nieudane przywrócenie ponowi następny obieg.
+            runCatching { app.guard.shutdown() }
+        }
+    }
+
+    /** Osobne, głośne powiadomienie: cichy status strażnika łatwo przeoczyć, a serwer zaraz zgaśnie. */
+    private fun alertNotCharging(status: GuardStatus) {
+        if (status.notCharging == alerted) return
+        alerted = status.notCharging
+        val manager = getSystemService(NotificationManager::class.java)
+        if (!alerted) {
+            manager.cancel(ALERT_ID)
+        } else if (canNotify()) {
+            manager.notify(
+                ALERT_ID,
+                builder(ALERT_CHANNEL, "Bateria ${status.reading?.percent ?: "?"}%: ${status.problem ?: "nie ładuje się"}")
+                    .setContentTitle("Telefon-serwer się nie ładuje")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .build(),
+            )
         }
     }
 
@@ -146,35 +167,43 @@ class BatteryGuardService : LifecycleService() {
             description = "Stały status strażnika ładowania"
             setShowBadge(false)
         }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val alert = NotificationChannel(ALERT_CHANNEL, "Telefon się nie ładuje", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Alarm, gdy mimo ponawiania bateria nie przyjmuje prądu"
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(channel, alert))
     }
 
-    private fun notification(text: String): Notification {
+    private fun notification(text: String): Notification = builder(CHANNEL, text)
+        .setContentTitle("Battery Guard")
+        .setOngoing(true)
+        .setSilent(true)
+        .setOnlyAlertOnce(true)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .build()
+
+    private fun builder(channel: String, text: String): NotificationCompat.Builder {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, CHANNEL)
+        return NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_battery)
-            .setContentTitle("Battery Guard")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
-            .setOngoing(true)
-            .setSilent(true)
-            .setOnlyAlertOnce(true)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
     }
 
+    private fun canNotify() = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     private fun notify(text: String) {
-        val allowed = Build.VERSION.SDK_INT < 33 ||
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (allowed) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
+        if (canNotify()) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
     }
 
     companion object {
         private const val CHANNEL = "battery_guard"
         private const val NOTIFICATION_ID = 1
+        private const val ALERT_CHANNEL = "not_charging"
+        private const val ALERT_ID = 2
         private const val TICK_MS = 15_000L
         private const val SAMPLE_MS = 60_000L
         private const val HISTORY_MS = 7 * 24 * 3_600_000L

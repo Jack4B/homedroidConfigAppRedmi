@@ -7,6 +7,7 @@ import app.homeserver.configurator.battery.BatteryGuard
 import app.homeserver.configurator.battery.BatteryReader
 import app.homeserver.configurator.battery.ChargeController
 import app.homeserver.configurator.battery.ChargeVerdict
+import app.homeserver.configurator.battery.GuardReport
 import app.homeserver.configurator.battery.GuardStatus
 import app.homeserver.configurator.battery.SysfsBackend
 import app.homeserver.configurator.battery.TasmotaPlugBackend
@@ -97,6 +98,7 @@ class AppContainer(
     )
     val guard = BatteryGuard(batteryReader::read, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard)
     val guardStatus = MutableStateFlow(GuardStatus())
+    val guardReport = GuardReport(context.applicationContext, this)
 
     val autoSetup = AutoSetup(this)
 

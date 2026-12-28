@@ -250,14 +250,18 @@ class HomedroidManager(
         }
     }
 
+    private companion object {
+        const val INSTALL_TIMEOUT_S = 600L
+    }
+
     private suspend fun installWithRoot(apk: File): ActionResult {
         // system_server nie czyta cache aplikacji, stąd kopia w /data/local/tmp.
         val tmp = "/data/local/tmp/hdconfig_homedroid.apk"
         val src = shQuote(apk.absolutePath)
-        val direct = root.run("cp $src $tmp && chmod 644 $tmp && pm install -r $tmp; rc=\$?; rm -f $tmp; (exit \$rc)")
+        val direct = root.run("cp $src $tmp && chmod 644 $tmp && pm install -r $tmp; rc=\$?; rm -f $tmp; (exit \$rc)", INSTALL_TIMEOUT_S)
         if (direct.ok && direct.text.contains("Success")) return ActionResult(true, "OK")
         // Część polityk SELinux blokuje odczyt z pliku; strumień omija ten problem.
-        val stream = root.run("cat $src | pm install -S ${apk.length()} -r")
+        val stream = root.run("cat $src | pm install -S ${apk.length()} -r", INSTALL_TIMEOUT_S)
         if (stream.ok && stream.text.contains("Success")) return ActionResult(true, "OK")
         return ActionResult(false, stream.text.ifEmpty { direct.text }.take(200))
     }
