@@ -33,6 +33,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Robolectric pobiera obraz Androida w trakcie testów, poza cache Gradle'a.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+
       - name: Testy jednostkowe
         run: ./gradlew testDebugUnitTest
 
