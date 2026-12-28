@@ -62,6 +62,14 @@ Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria 
 
 Ładowanie wraca przy zatrzymaniu usługi, po restarcie telefonu i po aktualizacji aplikacji. Gdy proces zostanie zabity podczas pauzy na węźle jądra, osobny skrypt roota przywraca ładowanie po około 3 minutach. Dla gniazdka i webhooka takiego skryptu nie ma: tam ładowanie wraca, gdy system ponownie uruchomi usługę.
 
+Moduł **ACC** w Magisku steruje tymi samymi węzłami jądra. Nie używaj go razem ze strażnikiem: aplikacja go wykrywa i ostrzega w zakładce Bateria.
+
+## Aktualizacje aplikacji
+
+Dwa razy na dobę aplikacja sprawdza wydania w tym repozytorium. Nowszą wersję pobiera, porównuje sumę SHA-256 i instaluje po cichu przez roota; bez roota użyj **Bateria → Aktualizacje aplikacji → Sprawdź teraz**. System odrzuci plik podpisany innym kluczem. Automat można wyłączyć przełącznikiem.
+
+Wydanie powstaje samo, gdy na głównej gałęzi pojawi się nowy `versionName` (podnieś też `versionCode`) i przejdą testy. Wymaga to jednorazowego dodania sekretu Actions `KEYSTORE_BASE64` z kluczem podpisu. Klucza nie wolno umieszczać w repozytorium ani zgubić: bez niego nie da się aktualizować zainstalowanej aplikacji.
+
 ## Co jest sprawdzone, a co nie
 
 Testy automatyczne obejmują wybór i weryfikację APK, logikę strażnika, protokoły urządzeń, generator YAML i otwarcie każdego ekranu. **Aplikacja nie była uruchomiona na telefonie `begonia` ani na prawdziwych kontach.** Szczególnej uwagi wymagają:
@@ -74,7 +82,7 @@ Testy automatyczne obejmują wybór i weryfikację APK, logikę strażnika, prot
 
 ## Dane i bezpieczeństwo
 
-Hasła, tokeny i klucze są szyfrowane kluczem z Android Keystore. Dziennik je maskuje, a do Logcata nic nie trafia. Aplikacja łączy się z internetem tylko w celu pobrania Homedroida oraz logowania do Tuya i Xiaomi, gdy sam je uruchomisz.
+Hasła, tokeny i klucze są szyfrowane kluczem z Android Keystore. Dziennik je maskuje, a do Logcata nic nie trafia. Aplikacja łączy się z internetem tylko w celu pobrania Homedroida i własnych aktualizacji z GitHuba oraz logowania do Tuya i Xiaomi, gdy sam je uruchomisz.
 
 Plik `ha_onboarding_bundle.yaml` domyślnie nie zawiera sekretów. Kopia ustawień jest szyfrowana Twoim hasłem (AES-256-GCM).
 

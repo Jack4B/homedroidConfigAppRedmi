@@ -8,6 +8,8 @@ import androidx.core.content.ContextCompat
 import kotlin.math.abs
 
 class BatteryReader(private val context: Context) {
+    @Volatile private var micro = false
+
     fun read(): BatteryReading {
         val intent = ContextCompat.registerReceiver(
             context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -18,22 +20,31 @@ class BatteryReader(private val context: Context) {
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         val raw = context.getSystemService(BatteryManager::class.java)
             ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
+        if (isMicro(raw)) micro = true
         return BatteryReading(
             percent = if (level >= 0 && scale > 0) level * 100 / scale else null,
             temperature = if (temp == Int.MIN_VALUE) null else temp / 10f,
             charging = status == BatteryManager.BATTERY_STATUS_CHARGING,
             plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
-            currentMa = toMilliamps(raw),
+            currentMa = toMilliamps(raw, micro),
             voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0),
         )
     }
 
     companion object {
-        /** Dokumentacja mówi o µA, ale część jąder zwraca mA. */
-        fun toMilliamps(raw: Int): Int = when {
+        /** Żaden telefon nie pobiera 10 A, więc taka liczba to mikroampery. */
+        private const val MICRO_FROM = 10_000L
+
+        /**
+         * Dokumentacja mówi o µA, ale część jąder zwraca mA. Małych liczb nie da się rozróżnić,
+         * dlatego jeden odczyt rozpoznany jako µA przesądza o wszystkich następnych.
+         */
+        fun toMilliamps(raw: Int, knownMicro: Boolean = false): Int = when {
             raw == Int.MIN_VALUE -> 0
-            abs(raw.toLong()) >= 15_000 -> raw / 1000
+            knownMicro || isMicro(raw) -> raw / 1000
             else -> raw
         }
+
+        fun isMicro(raw: Int) = raw != Int.MIN_VALUE && abs(raw.toLong()) >= MICRO_FROM
     }
 }

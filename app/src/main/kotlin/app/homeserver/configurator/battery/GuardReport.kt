@@ -9,6 +9,7 @@ import app.homeserver.configurator.AppContainer
 import app.homeserver.configurator.BuildConfig
 import app.homeserver.configurator.core.Redactor
 import app.homeserver.configurator.data.BatterySample
+import app.homeserver.configurator.update.SelfUpdater
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,7 +71,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
         Build.VERSION.SDK_INT >= 28 && context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
 
     companion object {
-        private val TAGS = setOf("Battery Guard", "Test jądra")
+        private val TAGS = setOf("Battery Guard", "Test jądra", SelfUpdater.TAG)
         private const val GAP_MS = 10 * 60_000L
 
         /** Tylko odczyt. Numer seryjny baterii jest pomijany; moduły Magiska mogą same sterować ładowaniem. */

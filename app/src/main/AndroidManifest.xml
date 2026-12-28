@@ -79,6 +79,11 @@
             android:name=".homedroid.InstallResultReceiver"
             android:exported="false" />
 
+        <service
+            android:name=".update.UpdateJob"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

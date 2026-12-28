@@ -1,3 +1,4 @@
 <paths>
     <cache-path name="apk" path="homedroid/" />
+    <cache-path name="updates" path="updates/" />
 </paths>

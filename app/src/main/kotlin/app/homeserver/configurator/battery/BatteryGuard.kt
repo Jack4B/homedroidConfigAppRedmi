@@ -28,7 +28,8 @@ class BatteryGuard(
     private var state = GuardState()
     private var paused = false
     private var chargingWhilePaused = 0
-    private var beforePause: BatteryReading? = null
+    /** Najniższy poziom od wstrzymania; dopiero jego wzrost dowodzi, że prąd wrócił. */
+    private var pausedLevel = 0
     private var startNeeded = true
     private var problem: String? = null
 
@@ -146,8 +147,11 @@ class BatteryGuard(
 
     private suspend fun hold(reading: BatteryReading, cfg: AppSettings) {
         resetResumeCheck()
-        // Część jąder nadal zgłasza CHARGING, choć prąd już nie płynie; liczy się pomiar.
-        val flowing = reading.charging && (!paused || beforePause?.let { ChargeVerdict.stopped(it, reading) } != true)
+        // Część jąder nadal zgłasza CHARGING, choć prąd już nie płynie. Prąd w spoczynku i przy lekkim
+        // ładowaniu bywa podobny, dlatego po wstrzymaniu liczy się tylko rosnący poziom.
+        val percent = reading.percent ?: 0
+        val flowing = reading.charging && (!paused || percent > pausedLevel)
+        if (paused) pausedLevel = minOf(pausedLevel, percent)
         if (paused && flowing) {
             // Ponowne podłączenie kabla potrafi zresetować węzeł jądra.
             if (++chargingWhilePaused >= 2) {
@@ -159,7 +163,7 @@ class BatteryGuard(
             chargingWhilePaused = 0
         }
         if (!paused && flowing) {
-            beforePause = reading
+            pausedLevel = percent
             paused = controller.pause(cfg.backendMode, reading)
             problem = if (paused) null else "Żaden backend nie zatrzymał ładowania"
         } else if (!flowing) {

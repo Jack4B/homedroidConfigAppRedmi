@@ -194,6 +194,17 @@ class ChargeControllerTest {
         assertTrue(phone.reading.charging)
     }
 
+    @Test fun `false charging status during a pause does not restart the pause`() = runTest {
+        guard.tick()
+        val calls = sysfs.calls.size
+        phone.cut.clear() // status znów mówi „ładuje”, ale poziom spada
+        for (level in 70 downTo 41) {
+            phone.percent = level
+            assertTrue(guard.tick().paused)
+        }
+        assertEquals(calls, sysfs.calls.size)
+    }
+
     private suspend fun ticks(n: Int) = (1..n).map { guard.tick() }
 
     @Test fun `resume that was accepted but had no effect is forced`() = runTest {
@@ -257,6 +268,7 @@ class ChargeControllerTest {
         guard.tick()
         sysfs.effective = false
         phone.cut.clear()
+        phone.percent = 71
         guard.tick()
         assertEquals(BackendId.TASMOTA, guard.tick().backend)
     }
@@ -299,6 +311,8 @@ class SysfsTest {
         assertEquals(1500, BatteryReader.toMilliamps(1_500_000))
         assertEquals(-1500, BatteryReader.toMilliamps(-1500))
         assertEquals(0, BatteryReader.toMilliamps(Int.MIN_VALUE))
+        assertEquals(13, BatteryReader.toMilliamps(13_400))
+        assertEquals("po rozpoznaniu µA także małe wartości", 3, BatteryReader.toMilliamps(3_000, knownMicro = true))
     }
 
     @Test fun `every node has opposite values and unique path`() {

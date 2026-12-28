@@ -33,6 +33,8 @@ import app.homeserver.configurator.onboarding.FileExporter
 import app.homeserver.configurator.root.LibsuExecutor
 import app.homeserver.configurator.root.RootExecutor
 import app.homeserver.configurator.scan.LanScanner
+import app.homeserver.configurator.update.SelfUpdater
+import app.homeserver.configurator.update.UpdateJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,6 +52,7 @@ open class ConfiguratorApp : Application() {
         super.onCreate()
         LibsuExecutor.configure()
         container = createContainer()
+        UpdateJob.schedule(this)
     }
 
     protected open fun createContainer() = AppContainer(this)
@@ -76,6 +79,7 @@ class AppContainer(
     val files = FileExporter(context)
     val accounts = AccountService(secrets, db, tasmota, cameras, yeelight, MqttTester(), XiaomiCloudClient())
     val scanner = LanScanner(context, root, tasmota, events)
+    val updater = SelfUpdater(context.applicationContext, root, settings, events)
     val homedroid = HomedroidManager(context, scope, root, settings, events)
 
     val batteryReader = BatteryReader(context)
@@ -98,12 +102,26 @@ class AppContainer(
     )
     val guard = BatteryGuard(batteryReader::read, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard)
     val guardStatus = MutableStateFlow(GuardStatus())
+    /** Moduł ACC steruje tymi samymi węzłami jądra; dwa programy naraz potrafią odciąć ładowanie na dobre. */
+    val accActive = MutableStateFlow(false)
+
+    suspend fun refreshAcc() {
+        if (!root.isRoot()) return
+        val active = root.run(ACC_CHECK).out.any { it.trim() == "acc" }
+        if (active && !accActive.value) events.error("Battery Guard", "Moduł ACC w Magisku też steruje ładowaniem")
+        accActive.value = active
+    }
+
     val guardReport = GuardReport(context.applicationContext, this)
 
     val autoSetup = AutoSetup(this)
 
     private fun logGuard(message: String, error: Boolean) =
         if (error) events.error("Battery Guard", message) else events.info("Battery Guard", message)
+
+    private companion object {
+        const val ACC_CHECK = "[ -d /data/adb/modules/acc ] && [ ! -e /data/adb/modules/acc/disable ] && [ ! -e /data/adb/modules/acc/remove ] && echo acc; true"
+    }
 
     private val appContext = context.applicationContext
 

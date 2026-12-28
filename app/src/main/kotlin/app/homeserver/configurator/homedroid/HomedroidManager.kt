@@ -18,7 +18,6 @@ import androidx.core.net.toUri
 import app.homeserver.configurator.container
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.core.Net
-import app.homeserver.configurator.core.await
 import app.homeserver.configurator.core.shortMessage
 import app.homeserver.configurator.data.EventLog
 import app.homeserver.configurator.data.SettingsStore
@@ -29,20 +28,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Request
 import retrofit2.Retrofit
 import java.io.File
 import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
-import java.util.concurrent.TimeUnit
 
 data class InstalledHomedroid(val packageName: String, val versionName: String, val versionCode: Long)
 
@@ -71,7 +67,7 @@ class HomedroidManager(
 
     private val api = Retrofit.Builder().baseUrl("https://api.github.com/").client(Net.http).build()
         .create(GitHubApi::class.java)
-    private val downloader = Net.http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+    private val downloader = ApkDownloader()
     private var installJob: Job? = null
 
     /**
@@ -174,22 +170,10 @@ class HomedroidManager(
             return ActionResult(true, "[DRY-RUN] Pobrano by, zweryfikowano i zainstalowano ${asset.name}. Nic nie zmieniono.")
         }
 
-        step("Pobieranie sumy SHA-256")
-        val expected = expectedHash(release, asset)
-            ?: return ActionResult(false, "Wydanie nie zawiera sumy SHA-256 dla ${asset.name}; instalacja zablokowana")
         val dir = File(context.cacheDir, "homedroid").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val apk = File(dir, "homedroid.apk")
-        try {
-            download(asset, apk)
-            step("Weryfikacja SHA-256")
-            if (!withContext(Dispatchers.IO) { Sha256Sums.verifyOrDelete(apk, expected) }) {
-                return ActionResult(false, "Suma SHA-256 się nie zgadza. Plik usunięto, niczego nie zainstalowano.")
-            }
-        } catch (e: Exception) {
-            apk.delete()
-            throw e
-        }
+        downloader.fetch(release, asset, apk, ::step)
         context.packageManager.getPackageArchiveInfo(apk.path, 0)?.packageName?.let { name ->
             settings.update { it.copy(homedroidPackage = name) }
         } ?: return ActionResult(false, "Pobrany plik nie jest poprawnym APK")
@@ -205,49 +189,6 @@ class HomedroidManager(
         }
         step("Instalator systemowy")
         return withContext(Dispatchers.IO) { installWithSystem(apk) }
-    }
-
-    private suspend fun expectedHash(release: HomedroidRelease, asset: ReleaseAsset): String? {
-        val sums = ReleaseParser.checksumAsset(release)
-        val listed = sums?.let {
-            downloader.newCall(Request.Builder().url(it.url).build()).await().use { r ->
-                if (!r.isSuccessful) throw IOException("SHA256SUMS: HTTP ${r.code}")
-                withContext(Dispatchers.IO) { Sha256Sums.parse(r.body?.string().orEmpty())[asset.name] }
-            }
-        }
-        val api = asset.digest?.removePrefix("sha256:")?.takeIf { it.length == 64 }
-        // Gdy są oba źródła, muszą mówić to samo.
-        if (listed != null && api != null && !listed.equals(api, ignoreCase = true)) {
-            throw IOException("SHA256SUMS i GitHub API podają różne sumy dla ${asset.name}")
-        }
-        return listed ?: api
-    }
-
-    private suspend fun download(asset: ReleaseAsset, target: File) = withContext(Dispatchers.IO) {
-        downloader.newCall(Request.Builder().url(asset.url).build()).await().use { response ->
-            val body = response.body
-            if (!response.isSuccessful || body == null) throw IOException("Pobieranie: HTTP ${response.code}")
-            val total = body.contentLength().takeIf { it > 0 } ?: asset.size
-            var done = 0L
-            var shown = -1
-            body.byteStream().use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(1 shl 16)
-                    while (true) {
-                        ensureActive()
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        output.write(buffer, 0, n)
-                        done += n
-                        val percent = if (total > 0) (done * 100 / total).toInt() else 0
-                        if (percent != shown) {
-                            shown = percent
-                            step("Pobieranie ${asset.name} (${done shr 20} z ${total shr 20} MB)", percent / 100f)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private companion object {

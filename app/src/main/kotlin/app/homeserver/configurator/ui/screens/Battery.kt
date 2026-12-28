@@ -30,7 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import app.homeserver.configurator.AppContainer
+import app.homeserver.configurator.BuildConfig
 import app.homeserver.configurator.battery.BackendMode
 import app.homeserver.configurator.battery.BatteryGuardService
 import app.homeserver.configurator.battery.GuardConfig
@@ -48,6 +50,7 @@ import app.homeserver.configurator.ui.Palette
 import app.homeserver.configurator.ui.ResultText
 import app.homeserver.configurator.ui.SecretField
 import app.homeserver.configurator.ui.Section
+import app.homeserver.configurator.ui.StatusRow
 import app.homeserver.configurator.ui.SwitchRow
 import app.homeserver.configurator.ui.Threshold
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +60,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -123,6 +127,16 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
         ActionResult(true, "Raport jest też w schowku")
     }
 
+    val acc = app.accActive
+
+    init {
+        viewModelScope.launch { app.refreshAcc() }
+    }
+
+    fun setAutoUpdate(on: Boolean) = app.settings.update { it.copy(autoUpdate = on) }
+
+    fun updateApp() = action("Sprawdzam wydania…") { progress -> app.updater.update(manual = true, progress = progress) }
+
     fun export(uri: Uri, password: String) = action("Szyfruję kopię…") {
         val text = withContext(Dispatchers.Default) {
             BackupCrypto.encrypt(BackupPayload(settings.value, app.secrets.all()), password.toCharArray())
@@ -159,6 +173,7 @@ fun BatteryScreen(vm: BatteryViewModel) {
     val events by vm.events.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val result by vm.result.collectAsStateWithLifecycle()
+    val acc by vm.acc.collectAsStateWithLifecycle()
     var password by remember { mutableStateOf("") }
     var allEvents by remember { mutableStateOf(false) }
     val idle = busy == null
@@ -181,6 +196,10 @@ fun BatteryScreen(vm: BatteryViewModel) {
                     if (on && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setEnabled(context, on)
                 }
                 BatterySummary(battery, guard)
+                if (acc) {
+                    StatusRow("Moduł ACC", false, "też steruje ładowaniem")
+                    Note("Dwa programy naraz potrafią odciąć ładowanie na dobre. Wyłącz ACC w Magisk → Moduły i uruchom telefon ponownie.")
+                }
                 Text("Sterowanie", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ManualOverride.entries.forEach { o ->
@@ -225,6 +244,18 @@ fun BatteryScreen(vm: BatteryViewModel) {
                     )
                     Note("Dotknij wykresu, aby odczytać wartość.")
                 }
+            }
+        }
+        item {
+            Section("Aktualizacje aplikacji") {
+                Note("Zainstalowana wersja: ${BuildConfig.VERSION_NAME}")
+                SwitchRow(
+                    "Aktualizuj automatycznie", "Sprawdza GitHuba dwa razy na dobę. Cicha instalacja wymaga roota.",
+                    settings.autoUpdate, vm::setAutoUpdate,
+                )
+                OutlinedButton(onClick = vm::updateApp, enabled = idle) { Text("Sprawdź teraz") }
+                busy?.let { Note(it) }
+                ResultText(result)
             }
         }
         item {

@@ -20,12 +20,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import app.homeserver.configurator.AppContainer
+import app.homeserver.configurator.BuildConfig
 import app.homeserver.configurator.MainActivity
 import app.homeserver.configurator.R
 import app.homeserver.configurator.container
 import app.homeserver.configurator.core.Net
 import app.homeserver.configurator.data.AppSettings
 import app.homeserver.configurator.data.BatterySample
+import app.homeserver.configurator.update.SelfUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -89,6 +91,7 @@ class BatteryGuardService : LifecycleService() {
         wakeLock?.acquire()
         app.events.info("Battery Guard", "Strażnik uruchomiony")
         loop = lifecycleScope.launch(Dispatchers.IO) {
+            launch { app.refreshAcc() }
             launch {
                 // Zmiana ustawień działa od razu, bez czekania na kolejny obieg.
                 app.settings.settings
@@ -243,6 +246,9 @@ class BatteryGuardService : LifecycleService() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                context.container.events.info(SelfUpdater.TAG, "Działa wersja ${BuildConfig.VERSION_NAME}")
+            }
             BatteryGuardService.sync(context)
         }
     }

@@ -29,6 +29,7 @@ data class AppSettings(
     val chargerPlugName: String? = null,
     /** Encja HA użyta w wygenerowanej automatyzacji webhooka. */
     val chargerSwitchEntity: String = "",
+    val autoUpdate: Boolean = true,
 )
 
 /**
