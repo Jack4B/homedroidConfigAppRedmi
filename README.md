@@ -65,8 +65,11 @@ Węzeł jądra jest używany dopiero, gdy w teście zatrzymał ładowanie **i** 
 Przy pełnej baterii pomiary bywają przypadkowe, dlatego trzy rzeczy dzieją się same, już po ustawieniu:
 
 - **Schodzenie do progu.** Część przełączników zostawia telefon na zasilaniu z ładowarki i bateria stoi na 100%. Strażnik szuka wtedy drugiego węzła, który przełączy telefon na baterię, i oddaje go po osiągnięciu progu STOP.
+  Schodzenie kończy się też, gdy napięcie albo zmierzony ubytek ładunku pokaże, że bateria oddała już swoje.
 - **Test przy 90%.** Wszystkie przełączniki są sprawdzane drugi raz, gdy prąd jest już jednoznaczny. Pierwszeństwo ma ten, przy którym bateria podczas pauzy odpoczywa.
 - **Codzienna próba.** Raz na dobę, w trakcie pauzy i między 45% a 90%, strażnik na chwilę włącza ładowanie i sprawdza, czy prąd wraca. Gdy nie wraca, wymusza go, a w razie niepowodzenia ostrzega i powtarza próbę co godzinę.
+
+Licznik procentów potrafi się zaciąć (na `begonia` stał na 100% mimo ładowania prądem 1 A). Dlatego strażnik sprawdza też napięcie: poniżej 3,75 V bez obciążenia włącza ładowanie, cokolwiek pokazują procenty. Procenty zwykle poprawia restart telefonu.
 
 Ekran i raport pokazują prąd ze znakiem: plus ładuje, minus rozładowuje, bez względu na to, jak oznacza go jądro.
 

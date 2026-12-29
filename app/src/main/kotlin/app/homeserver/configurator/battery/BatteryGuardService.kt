@@ -217,6 +217,9 @@ class BatteryGuardService : LifecycleService() {
         val r = status.reading ?: return
         val percent = r.percent ?: return
         val temperature = r.temperature ?: return
+        if ((r.inflowMa ?: 0) > 0 && r.voltageMv in (app.settings.settings.value.peakMv + 10)..5_000) {
+            app.settings.update { it.copy(peakMv = r.voltageMv) }
+        }
         val now = System.currentTimeMillis()
         if (now - lastSampleAt < SAMPLE_MS) return
         lastSampleAt = now

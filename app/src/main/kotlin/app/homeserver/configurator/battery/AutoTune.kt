@@ -155,10 +155,13 @@ class AutoTune(private val context: Context, private val app: AppContainer) {
             return Outcome.SKIPPED
         }
         val tests = app.sysfs.probe(leavePaused = false, retryBad = true, all = true, cycles = CYCLES, onProgress = progress)
+        // Wcześniejsza nieudana pauza wstrzymałaby strażnika na 10 minut, a wybór jest już nowy.
+        app.chargeController.forgetFailures()
         tests.forEach { lines += "${if (it.works) "✓" else "!"} ${it.node.path.substringAfterLast('/')}: ${it.detail}" }
         val chosen = app.settings.settings.value.sysfsNode?.takeIf { id -> tests.any { it.works && it.node.id == id } }
         if (chosen != null) {
-            if ((reading.percent ?: 100) <= LevelTest.MAX_PERCENT) app.settings.update { it.copy(levelTestedAt = System.currentTimeMillis()) }
+            val base = tests.first { it.node.id == chosen }.baseMa
+            if ((reading.percent ?: 100) <= LevelTest.MAX_PERCENT || base >= LevelTest.CLEAR_MA) app.settings.update { it.copy(levelTestedAt = System.currentTimeMillis()) }
             lines += "✓ Wybrany przełącznik: ${chosen.substringAfterLast('/')} ($CYCLES razy wyłączył i włączył)"
             return Outcome.OK
         }
@@ -184,6 +187,8 @@ class AutoTune(private val context: Context, private val app: AppContainer) {
 object LevelTest {
     /** Powyżej ładowarka zmniejsza prąd i wyniki testu bywają przypadkowe. */
     const val MAX_PERCENT = 90
+    /** Tak duży prąd ładowania dowodzi, że bateria nie jest pełna, cokolwiek pokazują procenty. */
+    const val CLEAR_MA = 700
     private const val MIN_PERCENT = 45
     private const val RETRY_MS = 6 * 3_600_000L
     private const val REHEARSE_MS = 24 * 3_600_000L
@@ -192,7 +197,7 @@ object LevelTest {
     private fun ready(status: GuardStatus, s: AppSettings): Boolean {
         val r = status.reading ?: return false
         return s.guardEnabled && !s.dryRun && r.plugged && s.manualOverride == ManualOverride.AUTO && status.state.phase != GuardPhase.PAUSED_HOT &&
-            (r.percent ?: 0) in MIN_PERCENT..MAX_PERCENT
+            ((r.percent ?: 0) in MIN_PERCENT..MAX_PERCENT || VoltageCheck.percentTooHigh(r, s.peakMv))
     }
 
     /** Pełny test: jeszcze się nie udał przy tym poziomie albo wybrany przełącznik został odrzucony. */

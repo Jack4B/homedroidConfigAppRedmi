@@ -68,7 +68,7 @@ object ChargeVerdict {
  * @property works węzeł zatrzymał ładowanie i umiał je wznowić.
  * @property rests podczas pauzy telefon bierze prąd z ładowarki, a bateria odpoczywa.
  */
-data class NodeTest(val node: ChargeNode, val works: Boolean, val detail: String, val rests: Boolean = false)
+data class NodeTest(val node: ChargeNode, val works: Boolean, val detail: String, val rests: Boolean = false, val baseMa: Int = 0)
 
 class SysfsBackend(
     private val root: RootExecutor,
@@ -178,7 +178,7 @@ class SysfsBackend(
             val back = if (strong) ChargeVerdict.resumed(before, on) else ChargeVerdict.backOnSupply(off, on)
             // Pojedynczy dobry odczyt może być przypadkowym wahaniem poboru.
             good = if (back) good + 1 else 0
-            if (good == STEADY_SECONDS) return NodeTest(node, true, "$detail → ${on.currentMa} mA", rests = abs(off.currentMa) < CurrentSign.MIN_MA)
+            if (good == STEADY_SECONDS) return NodeTest(node, true, "$detail → ${on.currentMa} mA", rests = abs(off.currentMa) < CurrentSign.MIN_MA, baseMa = abs(before.currentMa))
         }
         // Pełnej baterii ładowarka i tak nie doładowuje od razu, więc brak prądu nie obciąża wtedy węzła.
         val topped = (before.percent ?: 0) >= TOPPED_PERCENT
@@ -239,25 +239,44 @@ class SysfsBackend(
     private var drain: ChargeNode? = null
     private var restingTicks = 0
     private var drainFailedAt: Long? = null
+    /** Ile baterii ubyło podczas schodzenia i ile wolno zabrać, liczone z prądu, bo procenty potrafią się zaciąć. */
+    private var drainedMah = 0.0
+    private var budgetMah = 0.0
+    private var drainTickAt = 0L
 
     /**
      * Przy niektórych węzłach telefon żyje podczas pauzy z ładowarki i bateria stoi na 100%. Wtedy na czas
      * schodzenia do [stop] szukamy drugiego węzła, który przełącza telefon na baterię. Ledger pamięta go
      * tak samo jak pierwszy, więc każde wznowienie i skrypt awaryjny włączają oba.
+     *
+     * Schodzenie kończy pierwszy z trzech warunków: procenty, napięcie albo zmierzony ubytek ładunku.
      */
     suspend fun descend(reading: BatteryReading, stop: Int, mayStart: Boolean) {
         val percent = reading.percent ?: return
+        val floor = VoltageCheck.drainFloor(settings.settings.value.peakMv)
         drain?.let { node ->
-            if (percent <= stop || !reading.plugged) {
-                if (write(node, true)) {
-                    drain = null
-                    log("Bateria ma $percent%, telefon wraca na zasilanie z ładowarki", false)
-                }
+            // Zanik pomiaru liczymy jak spory pobór, żeby limit i tak zadziałał.
+            val ma = reading.inflowMa?.let { abs(it) }?.coerceIn(MIN_DRAIN_MA, MAX_DRAIN_MA) ?: MAX_DRAIN_MA
+            drainedMah += ma * (now() - drainTickAt).coerceAtLeast(0) / 3_600_000.0
+            drainTickAt = now()
+            val why = when {
+                percent <= stop -> "jest próg"
+                !reading.plugged -> "ładowarka odłączona"
+                reading.restMv < floor -> "napięcie spadło do ${reading.restMv} mV"
+                drainedMah >= budgetMah -> "ubyło ${drainedMah.toInt()} mAh"
+                else -> return
+            }
+            if (write(node, true)) {
+                drain = null
+                // Procenty stoją mimo ubytku: kolejne schodzenie zabrałoby drugie tyle.
+                if (percent > stop && reading.plugged) drainFailedAt = now()
+                log("Koniec schodzenia przy $percent%: $why. Telefon wraca na zasilanie z ładowarki", false)
             }
             return
         }
         val inflow = reading.inflowMa
-        val resting = mayStart && reading.plugged && percent > stop + 1 && inflow != null && abs(inflow) < CurrentSign.MIN_MA
+        val resting = mayStart && reading.plugged && percent > stop + 1 && inflow != null && abs(inflow) < CurrentSign.MIN_MA &&
+            reading.restMv > floor + FLOOR_MARGIN_MV
         restingTicks = if (resting) restingTicks + 1 else 0
         if (restingTicks < REST_TICKS || drainFailedAt.let { it != null && now() - it < DRAIN_RETRY_MS }) return
         restingTicks = 0
@@ -268,6 +287,9 @@ class SysfsBackend(
             if (sent && flowsOut()) {
                 drain = node
                 drainFailedAt = null
+                drainedMah = 0.0
+                budgetMah = (percent - stop) * MAH_PER_PERCENT
+                drainTickAt = now()
                 log("Bateria schodzi z $percent% do $stop% (${node.path.substringAfterLast('/')})", false)
                 return
             }
@@ -285,6 +307,14 @@ class SysfsBackend(
             if (good == STEADY_SECONDS) return true
         }
         return false
+    }
+
+    /** Przełącznik działa tylko przy części ładowarek: po nieudanej pauzie wybieramy inny od nowa. */
+    override suspend fun ineffective(): Boolean {
+        if (settings.settings.value.sysfsNode == null) return false
+        val restored = restoreAll()
+        settings.update { it.copy(sysfsNode = null) }
+        return restored
     }
 
     /** Węzły, które podczas tej pauzy potwierdziły odczytem, że są wyłączone. */
@@ -332,7 +362,11 @@ class SysfsBackend(
         const val TOPPED_PERCENT = 95
         /** Minuta bez prądu: dopiero wtedy wiadomo, że poziom sam nie spadnie. */
         const val REST_TICKS = 4
-        private const val DRAIN_RETRY_MS = 60 * 60_000L
+        private const val DRAIN_RETRY_MS = 24 * 60 * 60_000L
+        private const val MIN_DRAIN_MA = 50
+        private const val MAX_DRAIN_MA = 1_000
+        private const val MAH_PER_PERCENT = 40.0
+        private const val FLOOR_MARGIN_MV = 40
         private const val RESET_LOG_MS = 10 * 60_000L
         private const val HEARTBEAT = "/data/local/tmp/hdconfig_guard.hb"
         private const val PID = "/data/local/tmp/hdconfig_guard.pid"

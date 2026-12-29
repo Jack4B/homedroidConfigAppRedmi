@@ -33,6 +33,7 @@ import app.homeserver.configurator.battery.GuardConfig
 import app.homeserver.configurator.battery.LevelTest
 import app.homeserver.configurator.battery.ManualOverride
 import app.homeserver.configurator.battery.RebootRescue
+import app.homeserver.configurator.battery.VoltageCheck
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.data.BatterySample
 import app.homeserver.configurator.ui.ActionStatus
@@ -170,7 +171,9 @@ fun BatteryScreen(vm: BatteryViewModel) {
                     if (on && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setEnabled(context, on)
                 }
                 BatterySummary(battery, guard)
-                if (guard.restingAbove(settings.guard.normalized().stopPercent)) {
+                if (battery?.let { VoltageCheck.percentTooHigh(it, settings.peakMv) } == true) {
+                    Note("Telefon pokazuje ${battery?.percent}%, ale napięcie wskazuje, że bateria nie jest pełna. Strażnik pilnuje jej wtedy także według napięcia. Procenty zwykle poprawia ponowne uruchomienie telefonu.")
+                } else if (guard.restingAbove(settings.guard.normalized().stopPercent)) {
                     Note(
                         "Telefon bierze prąd z ładowarki, a bateria odpoczywa powyżej progu. Strażnik spróbuje sam ją obniżyć do ${settings.guard.normalized().stopPercent}%. " +
                             "Jeśli widzisz to dłużej niż godzinę, odłącz ładowarkę na kilka godzin.",

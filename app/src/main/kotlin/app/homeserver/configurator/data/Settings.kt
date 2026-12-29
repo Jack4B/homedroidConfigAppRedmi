@@ -45,6 +45,8 @@ data class AppSettings(
     val haVersion: String? = null,
     /** Znak prądu podczas ładowania. Zapamiętany, bo bateria trzymana na jednym poziomie niczego więcej nie zdradza. */
     val chargingSign: Int = 0,
+    /** Najwyższe napięcie baterii widziane podczas ładowania; mówi, z jakim ogniwem mamy do czynienia. */
+    val peakMv: Int = 0,
     /** Kiedy przełączniki przeszły test przy niepełnej baterii; 0, gdy jeszcze nie. */
     val levelTestedAt: Long = 0,
     val levelTriedAt: Long = 0,

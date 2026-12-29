@@ -24,6 +24,7 @@ import app.homeserver.configurator.battery.RebootRescue
 import app.homeserver.configurator.battery.Rival
 import app.homeserver.configurator.battery.Rivals
 import app.homeserver.configurator.battery.SysfsBackend
+import app.homeserver.configurator.battery.VoltageCheck
 import app.homeserver.configurator.battery.flowText
 import app.homeserver.configurator.data.AppSettings
 import app.homeserver.configurator.data.BatterySample
@@ -65,6 +66,29 @@ class GuardStateMachineTest {
         assertEquals(GuardPhase.FAILSAFE_CRITICAL, run(34 to 30f, manual = ManualOverride.PAUSE).last())
         assertEquals(GuardPhase.MANUAL_PAUSE, run(35 to 30f, manual = ManualOverride.PAUSE).last())
         assertTrue(GuardPhase.FAILSAFE_CRITICAL.allowsCharging)
+    }
+
+    @Test fun `low voltage overrules a frozen percentage`() {
+        // Licznik zaciął się na 100%, a bateria naprawdę się kończy.
+        fun at(mv: Int) = BatteryReading(100, 25f, charging = false, plugged = true, voltageMv = mv, inflowMa = 0)
+        var s = GuardStateMachine.next(GuardState(), at(4_260), cfg, ManualOverride.AUTO)
+        assertEquals(GuardPhase.PAUSED_FULL, s.phase)
+        s = GuardStateMachine.next(s, at(3_740), cfg, ManualOverride.AUTO)
+        assertEquals(GuardPhase.FAILSAFE_VOLTAGE, s.phase)
+        s = GuardStateMachine.next(s, at(3_900), cfg, ManualOverride.AUTO)
+        assertEquals("ładuje aż do wyraźnego wzrostu", GuardPhase.FAILSAFE_VOLTAGE, s.phase)
+        assertEquals(GuardPhase.PAUSED_FULL, GuardStateMachine.next(s, at(4_060), cfg, ManualOverride.AUTO).phase)
+        assertEquals(GuardPhase.FAILSAFE_VOLTAGE, GuardStateMachine.next(GuardState(), at(3_700).copy(percent = 60), cfg, ManualOverride.PAUSE).phase)
+        assertEquals("brak pomiaru to nie alarm", GuardPhase.PAUSED_FULL, GuardStateMachine.next(GuardState(), at(0), cfg, ManualOverride.AUTO).phase)
+    }
+
+    @Test fun `voltage exposes a battery that only claims to be full`() {
+        // Raporty 29.12: 8:23 spoczynek 4259 mV, 19:22 ładowanie 1061 mA przy 4470 mV.
+        fun r(mv: Int, flow: Int) = BatteryReading(100, 25f, charging = true, plugged = true, voltageMv = mv, inflowMa = flow)
+        assertTrue(VoltageCheck.percentTooHigh(r(4_259, -6), 4_470))
+        assertTrue(VoltageCheck.percentTooHigh(r(4_470, 1_061), 4_470))
+        assertFalse(VoltageCheck.percentTooHigh(r(4_465, 60), 4_470))
+        assertFalse("zwykłe ogniwo 4,2 V", VoltageCheck.percentTooHigh(r(4_150, 0), 4_200))
     }
 
     @Test fun `unreadable or absurd values resume charging`() {

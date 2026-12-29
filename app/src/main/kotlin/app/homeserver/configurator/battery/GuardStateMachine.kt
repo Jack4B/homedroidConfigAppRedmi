@@ -29,6 +29,7 @@ enum class GuardPhase(val allowsCharging: Boolean, val label: String) {
     MANUAL_CHARGE(true, "ładowanie wymuszone ręcznie"),
     MANUAL_PAUSE(false, "pauza ręczna"),
     FAILSAFE_CRITICAL(true, "failsafe: krytycznie niska bateria"),
+    FAILSAFE_VOLTAGE(true, "failsafe: napięcie niskie mimo wysokich procentów"),
     FAILSAFE_ERROR(true, "failsafe: błąd odczytu baterii"),
 }
 
@@ -50,11 +51,38 @@ data class BatteryReading(
     val outflow: Boolean = false,
     /** Prąd baterii ze znakiem zrozumiałym dla człowieka: plus ładuje, minus rozładowuje. `null`, gdy znak jeszcze nieznany. */
     val inflowMa: Int? = null,
-)
+) {
+    /**
+     * Napięcie przeliczone na stan bez obciążenia. W przeciwieństwie do procentów pochodzi wprost z pomiaru,
+     * więc zdradza licznik, który się zaciął. 0, gdy system nie podał napięcia.
+     */
+    val restMv: Int get() = if (voltageMv <= 0) 0 else voltageMv - (inflowMa ?: 0) * RESISTANCE_MOHM / 1000
+
+    private companion object {
+        /** Typowy opór wewnętrzny; begonia podaje 140 mΩ. */
+        const val RESISTANCE_MOHM = 140
+    }
+}
+
+/** Co o poziomie mówi samo napięcie. Zakresy są ostrożne, bo krzywa zależy od ogniwa. */
+object VoltageCheck {
+    /** Tyle ma ogniwo litowe przy około 25%. */
+    const val LOW_MV = 3_750
+    const val RECOVERED_MV = 4_050
+    /** Ogniwo ładowane powyżej tej wartości ma w spoczynku około 4,38 V przy 100% i 4,25 V przy 85%. */
+    private const val HIGH_CELL_MV = 4_400
+
+    /** @param peakMv najwyższe napięcie zmierzone w tym telefonie podczas ładowania. */
+    fun drainFloor(peakMv: Int): Int = if (peakMv >= HIGH_CELL_MV) 4_200 else 4_050
+
+    /** Telefon pokazuje prawie pełną baterię, a napięcie temu przeczy. */
+    fun percentTooHigh(reading: BatteryReading, peakMv: Int): Boolean =
+        peakMv >= HIGH_CELL_MV && (reading.percent ?: 0) >= 95 && reading.restMv in 1..(peakMv - 130)
+}
 
 /**
  * Czysta funkcja przejścia. Priorytety, od najwyższego:
- * błąd odczytu → bateria krytyczna → przegrzanie → decyzja ręczna → progi START/STOP.
+ * błąd odczytu → bateria krytyczna (według procentów albo napięcia) → przegrzanie → decyzja ręczna → progi START/STOP.
  */
 object GuardStateMachine {
     fun next(state: GuardState, reading: BatteryReading, config: GuardConfig, manual: ManualOverride): GuardState {
@@ -68,8 +96,10 @@ object GuardStateMachine {
             else -> state.wantsCharge
         }
         val hot = temp > config.maxTemp || (state.phase == GuardPhase.PAUSED_HOT && temp >= config.resumeTemp)
+        val limit = if (state.phase == GuardPhase.FAILSAFE_VOLTAGE) VoltageCheck.RECOVERED_MV else VoltageCheck.LOW_MV
         val phase = when {
             percent < config.criticalPercent -> GuardPhase.FAILSAFE_CRITICAL
+            (!wants || manual == ManualOverride.PAUSE) && reading.restMv in 1 until limit -> GuardPhase.FAILSAFE_VOLTAGE
             hot -> GuardPhase.PAUSED_HOT
             manual == ManualOverride.CHARGE -> GuardPhase.MANUAL_CHARGE
             manual == ManualOverride.PAUSE -> GuardPhase.MANUAL_PAUSE

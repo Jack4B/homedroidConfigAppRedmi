@@ -26,6 +26,9 @@ interface ChargeBackend {
 
     /** Mocniejsze wznowienie, gdy zwykłe polecenie zostało przyjęte, a prąd nie popłynął. */
     suspend fun forceCharging(): Boolean = setCharging(true)
+
+    /** Polecenie „wyłącz” nie dało skutku. `true`, gdy backend ma jeszcze inny sposób i warto spróbować od razu. */
+    suspend fun ineffective(): Boolean = false
 }
 
 interface LedgerStore {
@@ -57,7 +60,7 @@ class ChargeController(
             if (coolingDown || !backend.isAvailable()) continue
 
             store.ledger = store.ledger.let { it.copy(pausedBy = it.pausedBy + id) }
-            if (attempt(backend, false) && verifyStopped(before)) {
+            if (stops(backend, before) || (backend.ineffective() && stops(backend, before))) {
                 active = id
                 log("Ładowanie wstrzymane przez ${id.label}", false)
                 return true
@@ -100,6 +103,8 @@ class ChargeController(
     }
 
     fun forgetFailures() = failedAt.clear()
+
+    private suspend fun stops(backend: ChargeBackend, before: BatteryReading) = attempt(backend, false) && verifyStopped(before)
 
     private fun clear(id: BackendId) {
         store.ledger = store.ledger.let { it.copy(pausedBy = it.pausedBy - id) }

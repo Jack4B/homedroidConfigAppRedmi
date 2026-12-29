@@ -88,7 +88,7 @@ class BatteryGuard(
     }
 
     private suspend fun allow(reading: BatteryReading) {
-        val failsafe = state.phase == GuardPhase.FAILSAFE_CRITICAL || state.phase == GuardPhase.FAILSAFE_ERROR
+        val failsafe = state.phase in setOf(GuardPhase.FAILSAFE_CRITICAL, GuardPhase.FAILSAFE_VOLTAGE, GuardPhase.FAILSAFE_ERROR)
         chargingWhilePaused = 0
         val idle = observe(reading)
         val owed = paused || controller.hasPendingRestore()
@@ -126,7 +126,8 @@ class BatteryGuard(
      */
     private suspend fun observe(reading: BatteryReading): Boolean {
         val percent = reading.percent
-        if (percent != null && percent >= FULL_PERCENT) {
+        // Zacięty licznik pokazuje „pełną” także wtedy, gdy trzeba pilnować ładowania.
+        if (percent != null && percent >= FULL_PERCENT && state.phase != GuardPhase.FAILSAFE_VOLTAGE) {
             resetResumeCheck()
             return false
         }

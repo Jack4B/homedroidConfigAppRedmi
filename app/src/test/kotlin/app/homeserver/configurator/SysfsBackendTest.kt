@@ -2,6 +2,9 @@ package app.homeserver.configurator
 
 import androidx.test.core.app.ApplicationProvider
 import app.homeserver.configurator.battery.BatteryReading
+import app.homeserver.configurator.battery.BackendMode
+import app.homeserver.configurator.battery.ChargeController
+import app.homeserver.configurator.battery.ChargeVerdict
 import app.homeserver.configurator.battery.CurrentSign
 import app.homeserver.configurator.battery.SysfsBackend
 import app.homeserver.configurator.data.SettingsStore
@@ -96,6 +99,7 @@ class SysfsBackendTest {
     private inner class Begonia(var percent: Int = 100) : RootExecutor {
         val nodes = mutableMapOf(CMD to "0 0", PATH to "1")
         var plugged = true
+        var mv = 4_350
         private val write = Regex("""echo ['"]([^'"]*)['"] > (\S+)""")
         val deadMan = mutableListOf<String>()
         override suspend fun isRoot() = true
@@ -107,7 +111,7 @@ class SysfsBackendTest {
         }
         fun read(): BatteryReading {
             val ma = if (!plugged || nodes[PATH] == "0") 200 else if (nodes[CMD] != "0 0") 2 else -900
-            return CurrentSign.correct(BatteryReading(percent, 28f, charging = true, plugged = plugged, currentMa = ma), -1)
+            return CurrentSign.correct(BatteryReading(percent, 28f, charging = true, plugged = plugged, currentMa = ma, voltageMv = mv), -1)
         }
     }
 
@@ -130,6 +134,57 @@ class SysfsBackendTest {
         assertEquals("pauza trwa", "0 1", phone.nodes[CMD])
         repeat(8) { sysfs.descend(phone.read(), 85, true) }
         assertEquals("na progu już nie schodzi", "1", phone.nodes[PATH])
+    }
+
+    private suspend fun drainingAt100(phone: Begonia, clock: () -> Long): SysfsBackend {
+        settings.update { it.copy(sysfsNode = CMD, peakMv = 4_470) }
+        val sysfs = SysfsBackend(phone, settings, phone::read, { _, _ -> }, clock)
+        sysfs.setCharging(false)
+        repeat(SysfsBackend.REST_TICKS) { sysfs.descend(phone.read(), 85, true) }
+        assertEquals("0", phone.nodes[PATH])
+        return sysfs
+    }
+
+    @Test fun `frozen percentage cannot drain the phone overnight`() = runTest {
+        val phone = Begonia()
+        var time = 0L
+        val sysfs = drainingAt100(phone) { time }
+        var ticks = 0
+        while (phone.nodes[PATH] == "0") {
+            time += 15_000
+            sysfs.descend(phone.read(), 85, true)
+            assertTrue("procenty stoją na 100, a schodzenie trwa", ++ticks < 800)
+        }
+        // 15 punktów po 40 mAh przy 200 mA to 3 godziny.
+        assertTrue("$ticks", ticks in 719..721)
+        repeat(20) { sysfs.descend(phone.read(), 85, true) }
+        assertEquals("nie zaczyna od nowa", "1", phone.nodes[PATH])
+    }
+
+    @Test fun `voltage ends the descent before the charge budget`() = runTest {
+        val phone = Begonia()
+        var time = 0L
+        val sysfs = drainingAt100(phone) { time }
+        phone.mv = 4_150
+        time += 15_000
+        sysfs.descend(phone.read(), 85, true)
+        assertEquals("1", phone.nodes[PATH])
+        // Już niska bateria w ogóle nie zaczyna schodzić.
+        val low = Begonia().apply { mv = 4_210 }
+        val other = SysfsBackend(low, settings, low::read, { _, _ -> })
+        other.setCharging(false)
+        repeat(20) { other.descend(low.read(), 85, true) }
+        assertEquals("1", low.nodes[PATH])
+    }
+
+    @Test fun `switch that fails with this charger is replaced at once`() = runTest {
+        val kernel = Kernel(latching = false)
+        settings.update { it.copy(sysfsNode = "/proc/mtk_battery_cmd/en_power_path") }
+        val sysfs = backend(kernel)
+        val controller = ChargeController(listOf(sysfs), settings, { before -> ChargeVerdict.stopped(before, kernel.read()) }, { _, _ -> })
+        assertTrue(controller.pause(BackendMode.AUTO, kernel.read()))
+        assertEquals(SUSPEND, settings.settings.value.sysfsNode)
+        assertEquals("1", kernel.nodes[SUSPEND])
     }
 
     @Test fun `resuming during the descent restores both nodes`() = runTest {

@@ -48,6 +48,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             val r = app.batteryReader.read()
             appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, zasilanie: ${yes(r.plugged)}")
             appendLine("Naprawdę: ${r.flowText()}. System twierdzi, że ładuje się: ${yes(r.charging)}, praca na baterii: ${yes(r.discharging)}, pełna: ${yes(r.full)}")
+            appendLine("Napięcie bez obciążenia: ${r.restMv} mV, najwyższe widziane: ${s.peakMv} mV, procenty zawyżone: ${yes(VoltageCheck.percentTooHigh(r, s.peakMv))}")
             appendLine("Prąd podczas ładowania: ${when (app.batteryReader.chargingSign) { 1 -> "dodatni"; -1 -> "ujemny"; else -> "jeszcze nierozpoznany" }}, odpływ mimo ładowarki: ${yes(r.outflow)}")
             appendLine()
             appendLine("== JĄDRO")
@@ -101,6 +102,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
         /** Tylko odczyt. Numer seryjny baterii jest pomijany; moduły Magiska mogą same sterować ładowaniem. */
         val SCRIPT = ChargeNodes.all.joinToString("; ") { "[ -e ${it.path} ] && echo \"${it.path} = \$(cat ${it.path} 2>&1 | head -n 3 | tr '\\n' ' ')\"" } +
             "; for d in /sys/class/power_supply/*; do echo \"[\${d##*/}]\"; grep -v -i serial \$d/uevent 2>/dev/null | sed 's/^POWER_SUPPLY_//' | tr '\\n' ' '; echo; done" +
+            "; echo \"Licznik baterii: \$(getprop | grep -i fuelgauge | tr '\\n' ' ') proces: \$(pgrep -f fuelgauged | tr '\\n' ' ')\"" +
             "; echo \"Moduły Magiska: \$(ls /data/adb/modules 2>/dev/null | tr '\\n' ' ')\"" +
             "; echo \"Powód startu: \$(getprop ro.boot.bootreason) / \$(getprop sys.boot.reason)\"; true"
 
