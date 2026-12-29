@@ -169,6 +169,12 @@ fun BatteryScreen(vm: BatteryViewModel) {
                     if (on && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setEnabled(context, on)
                 }
                 BatterySummary(battery, guard)
+                if (guard.restingAbove(settings.guard.normalized().stopPercent)) {
+                    Note(
+                        "Telefon bierze prąd z ładowarki, a bateria odpoczywa, dlatego sama nie zejdzie do ${settings.guard.normalized().stopPercent}%. " +
+                            "Odłącz ładowarkę na kilka godzin; po podłączeniu strażnik utrzyma niższy poziom.",
+                    )
+                }
                 rivals.forEach {
                     StatusRow(it.label, false, "też steruje ładowaniem")
                     Note("Dwa programy naraz potrafią odciąć ładowanie na dobre. ${it.advice}")

@@ -25,7 +25,7 @@ class SysfsBackendTest {
     private val settings = SettingsStore(ApplicationProvider.getApplicationContext<TestApp>())
 
     /** Zachowuje się jak zgłoszony telefon: `current_cmd` odcina prąd, a „włącz” go nie przywraca. */
-    private inner class Kernel(val latching: Boolean, val chargeMa: Int = 1500, val full: Boolean = false) : RootExecutor {
+    private inner class Kernel(val latching: Boolean, val chargeMa: Int = 1500, val full: Boolean = false, val percent: Int = 60) : RootExecutor {
         val nodes = mutableMapOf(CMD to "0 0", SUSPEND to "0")
         var latched = false
         var plugged = true
@@ -47,7 +47,7 @@ class SysfsBackendTest {
             // Zatrzaśnięty sterownik dalej twierdzi, że ładuje.
             val supplied = plugged && nodes[SUSPEND] == "0"
             return BatteryReading(
-                if (full) 100 else 60, 25f, charging = !full && (flows || (latched && supplied)), plugged = plugged,
+                if (full) 100 else percent, 25f, charging = !full && (flows || (latched && supplied)), plugged = plugged,
                 currentMa = if (flows || (full && supplied)) chargeMa else -120, discharging = !supplied, full = full && supplied,
             )
         }
@@ -79,6 +79,15 @@ class SysfsBackendTest {
         assertEquals(listOf(true, false), tests.map { it.works })
         assertTrue(tests[1].detail, "nie widać skutku" in tests[1].detail)
         assertTrue("brak dowodu to nie awaria", settings.settings.value.badNodes.isEmpty())
+    }
+
+    @Test fun `node is not blamed for a full battery that takes no current`() = runTest {
+        val kernel = Kernel(latching = true, percent = 100)
+        val tests = backend(kernel).probe(leavePaused = false, all = true)
+        assertEquals(listOf(true, false), tests.map { it.works })
+        assertTrue(tests[1].detail, "przy tak pełnej" in tests[1].detail)
+        assertTrue(settings.settings.value.badNodes.isEmpty())
+        assertEquals(SUSPEND, settings.settings.value.sysfsNode)
     }
 
     @Test fun `pause survives a power cut that resets the node`() = runTest {

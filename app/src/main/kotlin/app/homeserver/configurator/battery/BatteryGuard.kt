@@ -3,6 +3,7 @@ package app.homeserver.configurator.battery
 import app.homeserver.configurator.data.AppSettings
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
 
 data class GuardStatus(
     val running: Boolean = false,
@@ -14,7 +15,13 @@ data class GuardStatus(
     val problem: String? = null,
     /** Ładowanie jest dozwolone, a mimo ponawiania bateria nadal się nie ładuje. */
     val notCharging: Boolean = false,
-)
+) {
+    /** Pauza działa, telefon stoi na ładowarce, a prąd baterii jest zerowy: poziom sam nie spadnie do progu [stop]. */
+    fun restingAbove(stop: Int): Boolean {
+        val r = reading ?: return false
+        return paused && state.phase == GuardPhase.PAUSED_FULL && r.plugged && (r.percent ?: 0) > stop + 1 && abs(r.currentMa) < CurrentSign.MIN_MA
+    }
+}
 
 /** Jeden obieg strażnika: odczyt → decyzja → wykonanie → kontrola skutku. */
 class BatteryGuard(

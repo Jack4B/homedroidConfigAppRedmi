@@ -415,4 +415,13 @@ class SysfsTest {
         assertTrue(process.waitFor(10, TimeUnit.SECONDS))
         assertEquals(process.inputStream.bufferedReader().readText(), 0, process.exitValue())
     }
+
+    @Test fun `resting battery above the limit is recognised`() {
+        fun status(percent: Int, ma: Int, plugged: Boolean = true) =
+            GuardStatus(true, GuardState(GuardPhase.PAUSED_FULL), BatteryReading(percent, 25f, false, plugged, ma), paused = true)
+        assertTrue(status(100, 4).restingAbove(85))
+        assertFalse("schodzi sama", status(100, 130).restingAbove(85))
+        assertFalse("bez ładowarki", status(100, 4, plugged = false).restingAbove(85))
+        assertFalse("na progu", status(85, 0).restingAbove(85))
+    }
 }

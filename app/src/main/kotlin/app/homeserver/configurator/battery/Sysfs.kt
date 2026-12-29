@@ -174,10 +174,14 @@ class SysfsBackend(
             good = if (back) good + 1 else 0
             if (good == STEADY_SECONDS) return NodeTest(node, true, "$detail → ${on.currentMa} mA")
         }
-        settings.update { it.copy(badNodes = it.badNodes + node.id, sysfsNode = it.sysfsNode.takeIf { id -> id != node.id }) }
+        // Pełnej baterii ładowarka i tak nie doładowuje od razu, więc brak prądu nie obciąża wtedy węzła.
+        val topped = (before.percent ?: 0) >= TOPPED_PERCENT
+        settings.update {
+            it.copy(badNodes = if (topped) it.badNodes else it.badNodes + node.id, sysfsNode = it.sysfsNode.takeIf { id -> id != node.id })
+        }
         // Pozostałe węzły też na „ładuj”: test nie może zostawić telefonu bez prądu.
         root.run(forceCommand(existing(), node))
-        return NodeTest(node, false, "$detail → ${on.currentMa} mA, nie wznowił")
+        return NodeTest(node, false, "$detail → ${on.currentMa} mA, ${if (topped) "wznowienia nie widać przy tak pełnej baterii" else "nie wznowił"}")
     }
 
     /** Wszystkie znane węzły na „ładuj”, także te przestawione przez inny program. */
@@ -266,6 +270,7 @@ class SysfsBackend(
         const val RESUME_SECONDS = 25
         const val MIN_BASE_MA = 200
         const val STEADY_SECONDS = 3
+        const val TOPPED_PERCENT = 95
         private const val RESET_LOG_MS = 10 * 60_000L
         private const val HEARTBEAT = "/data/local/tmp/hdconfig_guard.hb"
         private const val PID = "/data/local/tmp/hdconfig_guard.pid"

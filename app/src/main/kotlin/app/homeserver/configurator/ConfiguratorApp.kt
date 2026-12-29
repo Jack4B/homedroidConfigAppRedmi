@@ -149,7 +149,7 @@ class AppContainer(
     val serverWatch = ServerWatch(
         // W trakcie instalacji Homedroid znika celowo.
         probe = { settings.settings.value.let { if (it.watchServer && !it.dryRun && homedroid.state.value.step == null) server.probe() else null } },
-        haAnswers = { ServerRoot.haAnswers(HA_PORT) },
+        haAnswers = ::haAnswers,
         start = server::start,
         restartHa = server::restartHa,
         knownVersion = { settings.settings.value.haVersion },
@@ -175,6 +175,8 @@ class AppContainer(
         val url = accounts.value(Account.HA, "url").toHttpUrlOrNull() ?: return false
         return Net.isPortOpen(url.host, url.port)
     }
+
+    suspend fun haAnswers(): Boolean = ServerRoot.haAnswers(HA_PORT)
 
     private companion object {
         /** Stały port modułu Home Assistant w Homedroidzie. */

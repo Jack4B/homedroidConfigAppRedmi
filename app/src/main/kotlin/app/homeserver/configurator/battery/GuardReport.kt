@@ -50,6 +50,16 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("== JĄDRO")
             appendLine(if (rooted) app.root.run(SCRIPT).out.joinToString("\n").ifBlank { "brak odpowiedzi" } else "brak roota, nie można odczytać")
             appendLine()
+            appendLine("== SERWER")
+            appendLine("Pilnowanie: ${yes(s.watchServer && s.guardEnabled && !s.dryRun)}, Mosquitto odpowiada: ${yes(app.isMqttOnline())}")
+            val server = app.server.probe()
+            if (server == null) {
+                appendLine("brak roota albo Homedroida w tym telefonie")
+            } else {
+                appendLine("Homedroid działa: ${yes(server.homedroid)}, proces HA: ${server.haPid ?: "brak"}, HA odpowiada: ${yes(app.haAnswers())}")
+                appendLine("Wersja HA: ${server.haVersion ?: "nieodczytana"}, zapamiętana: ${s.haVersion ?: "brak"}")
+            }
+            appendLine()
             appendLine("== INNE PROGRAMY OD ŁADOWANIA")
             if (rooted) appendLine(app.root.run(Rivals.SCRIPT).out.joinToString("\n").ifBlank { "nie znaleziono" })
             appendLine()
@@ -78,7 +88,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
         Build.VERSION.SDK_INT >= 28 && context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
 
     companion object {
-        private val TAGS = setOf("Battery Guard", "Test jądra", SelfUpdater.TAG, AutoTune.TAG, "Tasmota")
+        private val TAGS = setOf("Serwer", "Battery Guard", "Test jądra", SelfUpdater.TAG, AutoTune.TAG, "Tasmota")
         private const val GAP_MS = 10 * 60_000L
 
         /** Tylko odczyt. Numer seryjny baterii jest pomijany; moduły Magiska mogą same sterować ładowaniem. */
