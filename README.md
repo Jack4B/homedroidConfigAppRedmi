@@ -48,7 +48,7 @@ Tuya, Xiaomi, Tapo i EZVIZ wymagają zalogowania się w Home Assistancie, więc 
 
 Gdy skan pominie urządzenie, wpisz jego adres w polu „Brakuje urządzenia?”. Aplikacja je doda albo wyjaśni, dlaczego nie odpowiada.
 
-Tryb Dry-Run (ekran Start) symuluje zmiany bez ich wykonywania. Można go też zaproponować z komputera; aplikacja poprosi o potwierdzenie:
+Tryb Dry-Run (Start → ikona zębatki) symuluje zmiany bez ich wykonywania. Można go też zaproponować z komputera; aplikacja poprosi o potwierdzenie:
 
 ```sh
 adb shell am start -n app.homeserver.configurator/.MainActivity --ez dry_run true
@@ -58,7 +58,7 @@ adb shell am start -n app.homeserver.configurator/.MainActivity --ez dry_run tru
 
 Decyzje mają stałą kolejność: błąd odczytu, bateria poniżej 35%, przegrzanie, wybór ręczny, progi START i STOP. Dwie pierwsze sytuacje zawsze włączają ładowanie, **także gdy bateria jest gorąca**. Przed skrajną temperaturą chroni wtedy tylko sterownik ładowania w jądrze.
 
-W trybie Auto strażnik próbuje kolejno węzła jądra, gniazdka Tasmota i webhooka HA. Po każdej próbie mierzy prąd. Kierunek prądu poznaje z historii poziomu baterii, bo status zgłaszany przez system bywa fałszywy. Jeśli ładowanie nie ustało, cofa zmianę i przechodzi dalej.
+W trybie Auto strażnik próbuje kolejno węzła jądra, gniazdka Tasmota i webhooka HA. Po każdej próbie mierzy prąd. Kierunek prądu poznaje z historii poziomu baterii, bo status zgłaszany przez system bywa fałszywy. Gdy zanik prądu albo przełożenie kabla włączy ładowanie w trakcie pauzy, strażnik wstrzymuje je ponownie. Jeśli ładowanie nie ustało, cofa zmianę i przechodzi dalej.
 
 Węzeł jądra jest używany dopiero, gdy w teście zatrzymał ładowanie **i** je wznowił. Jeśli później zawiedzie przy wznawianiu, aplikacja go odrzuca. Przycisk „Testuj przełącznik kernela” sprawdza wszystkie od nowa. Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria nadal się nie ładuje albo jej poziom spada mimo statusu „ładuje”, strażnik wymusza ładowanie na wszystkich dostępnych sposobach i ponawia to co minutę. Po 3 minutach bez skutku pokazuje głośne powiadomienie. Gdy bateria spadnie do 20% mimo podłączonej ładowarki i 10 minut ponawiania, uruchamia telefon ponownie (najwyżej raz na 6 godzin; można to wyłączyć). Przyczynę pomaga znaleźć **Bateria → Dziennik → Wyślij raport**; raport nie zawiera haseł ani adresów.
 
@@ -66,9 +66,19 @@ Węzeł jądra jest używany dopiero, gdy w teście zatrzymał ładowanie **i** 
 
 Moduł **ACC** w Magisku i „Kontrola ładowania” w LineageOS też sterują ładowaniem. Nie używaj ich razem ze strażnikiem: aplikacja je wykrywa i ostrzega w zakładce Bateria.
 
+## Pilnowanie serwera
+
+Przełącznik „Pilnuj serwera” na ekranie Start działa razem ze strażnikiem baterii i wymaga roota. Co minutę sprawdza trzy rzeczy:
+
+- **Homedroid zniknął** na 3 minuty: aplikacja uruchamia go ponownie.
+- **Home Assistant milczy** przez 10 minut (30 minut przy pierwszym starcie): aplikacja kończy jego proces, a Homedroid uruchamia nowy. Najwyżej raz na godzinę.
+- **Home Assistant ma nową wersję**: po 10 minutach pracy dostaje drugi start. Pierwszy podmienia biblioteki w trakcie działania i część integracji się wtedy nie ładuje (`Version mismatch: cffi`).
+
+Modułu wyłączonego w Homedroidzie aplikacja nie rusza. Homedroida zatrzymanego na dłużej może uruchomić ponownie, więc wcześniej wyłącz przełącznik.
+
 ## Aktualizacje aplikacji
 
-Dwa razy na dobę aplikacja sprawdza wydania w tym repozytorium. Nowszą wersję pobiera, porównuje sumę SHA-256 i instaluje po cichu przez roota; bez roota użyj **Bateria → Aktualizacje aplikacji → Sprawdź teraz**. System odrzuci plik podpisany innym kluczem. Automat można wyłączyć przełącznikiem.
+Dwa razy na dobę aplikacja sprawdza wydania w tym repozytorium. Nowszą wersję pobiera, porównuje sumę SHA-256 i instaluje po cichu przez roota; bez roota użyj **Start → ikona zębatki → Aktualizacje aplikacji → Sprawdź teraz**. System odrzuci plik podpisany innym kluczem. Automat można wyłączyć przełącznikiem.
 
 Wydanie powstaje samo, gdy na głównej gałęzi pojawi się nowy `versionName` (podnieś też `versionCode`) i przejdą testy. Wymaga to jednorazowego dodania sekretu Actions `KEYSTORE_BASE64` z kluczem podpisu. Klucza nie wolno umieszczać w repozytorium ani zgubić: bez niego nie da się aktualizować zainstalowanej aplikacji.
 

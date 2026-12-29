@@ -22,11 +22,16 @@ abstract class BaseViewModel(protected val app: AppContainer) : ViewModel() {
     private val _result = MutableStateFlow<ActionResult?>(null)
     val result: StateFlow<ActionResult?> = _result.asStateFlow()
 
+    /** Sekcja, w której naciśnięto przycisk; tylko ona pokazuje postęp i wynik. */
+    private val _place = MutableStateFlow("")
+    val place: StateFlow<String> = _place.asStateFlow()
+
     val settings = app.settings.settings
     protected val dryRun: Boolean get() = settings.value.dryRun
 
-    protected fun action(label: String, block: suspend (progress: (String) -> Unit) -> ActionResult?) {
+    protected fun action(label: String, at: String = "", block: suspend (progress: (String) -> Unit) -> ActionResult?) {
         if (_busy.value != null) return
+        _place.value = at
         _busy.value = label
         _result.value = null
         // Zakres aplikacji, nie ekranu: wyjście z zakładki nie może przerwać testu ładowania w połowie.
@@ -43,7 +48,8 @@ abstract class BaseViewModel(protected val app: AppContainer) : ViewModel() {
         }
     }
 
-    protected fun show(result: ActionResult?) {
+    protected fun show(result: ActionResult?, at: String = "") {
+        _place.value = at
         _result.value = result
     }
 

@@ -3,11 +3,13 @@ package app.homeserver.configurator
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -83,8 +85,13 @@ class ScreensTest {
         rule.onNodeWithText("Serwer domowy").assertIsDisplayed()
         assertTrue(container.settings.settings.value.wizardDone)
         shot("dashboard")
-        scrollTo("Tryb Dry-Run")
+        scrollTo("Pierwsze kroki")
         shot("dashboard2")
+        scrollTo("Serwer domowy")
+        rule.onNodeWithContentDescription("Ustawienia").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Aktualizacje aplikacji").assertIsDisplayed()
+        shot("settings")
     }
 
     @Test fun `scanner lists devices and opens details`() {
@@ -109,6 +116,7 @@ class ScreensTest {
         container.accounts.save(Account.HA, mapOf("url" to "http://127.0.0.1:1", "token" to "tokenTestowy"))
         runBlocking { container.db.devices().upsert(listOf(device("p", Ecosystem.TASMOTA, "Pralka"), device("g", Ecosystem.TUYA, "Lampka"))) }
         open(Routes.DASHBOARD)
+        scrollTo("Skonfiguruj automatycznie")
         rule.onNodeWithText("Skonfiguruj automatycznie").performClick()
         rule.onNodeWithText("Automatyczna konfiguracja").assertIsDisplayed()
         shot("setup")
@@ -167,10 +175,26 @@ class ScreensTest {
         }
         container.settings.update { it.copy(dryRun = true) }
         open(Routes.BATTERY)
-        rule.onNodeWithText("Bateria i ustawienia").assertIsDisplayed()
+        rule.onNodeWithText("Strażnik ładowania").assertIsDisplayed()
         shot("battery")
         rule.waitUntil(5_000) { runCatching { scrollTo("Temperatura") }.isSuccess }
         shot("battery2")
+        scrollTo("Sposób odcinania i test")
+        rule.onNodeWithText("Sposób odcinania i test", substring = true).performClick()
+        scrollTo("Testuj przełącznik kernela")
+        rule.onNodeWithText("Testuj przełącznik kernela").performClick()
+        rule.waitForIdle()
+        shot("battery3")
         scrollTo("Dziennik")
+    }
+
+    @Test fun `result appears only in the section that was used`() {
+        container.settings.update { it.copy(dryRun = true) }
+        open(Routes.SETTINGS)
+        scrollTo("Test podczerwieni")
+        rule.onNodeWithText("Test podczerwieni").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Wysłano by ramkę", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        shot("settings2")
+        rule.onAllNodes(hasText("Wysłano by ramkę", substring = true)).assertCountEquals(1)
     }
 }

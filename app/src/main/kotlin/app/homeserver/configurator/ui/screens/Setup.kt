@@ -20,13 +20,16 @@ import app.homeserver.configurator.AppContainer
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.integrations.Account
 import app.homeserver.configurator.onboarding.addByAddress
+import app.homeserver.configurator.ui.ActionStatus
 import app.homeserver.configurator.ui.BaseViewModel
 import app.homeserver.configurator.ui.Note
 import app.homeserver.configurator.ui.Page
-import app.homeserver.configurator.ui.ResultText
 import app.homeserver.configurator.ui.SecretField
 import app.homeserver.configurator.ui.Section
 import app.homeserver.configurator.ui.StatusRow
+
+private const val MOSQUITTO = "mosquitto"
+private const val TOKEN = "token"
 
 class SetupViewModel(app: AppContainer) : BaseViewModel(app) {
     val setup = app.autoSetup.state
@@ -36,7 +39,7 @@ class SetupViewModel(app: AppContainer) : BaseViewModel(app) {
 
     fun openHomedroid() {
         app.homedroid.refreshInstalled()
-        if (!app.homedroid.open()) show(ActionResult(false, "Nie udało się otworzyć Homedroida"))
+        if (!app.homedroid.open()) show(ActionResult(false, "Nie udało się otworzyć Homedroida"), MOSQUITTO)
     }
 
     fun start(user: String, password: String, token: String) {
@@ -46,16 +49,15 @@ class SetupViewModel(app: AppContainer) : BaseViewModel(app) {
         app.autoSetup.start()
     }
 
-    fun addByAddress(input: String) = action("Sprawdzam $input…") { addByAddress(app, input) }
+    fun addByAddress(input: String) = action("Sprawdzam $input…", ADDRESS) { addByAddress(app, input) }
 
-    fun cannotOpen() = show(ActionResult(false, "Nie znalazłem przeglądarki. Otwórz ręcznie $profileUrl"))
+    fun cannotOpen() = show(ActionResult(false, "Nie znalazłem przeglądarki. Otwórz ręcznie $profileUrl"), TOKEN)
 }
 
 @Composable
 fun SetupScreen(vm: SetupViewModel, back: () -> Unit) {
     val setup by vm.setup.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val result by vm.result.collectAsStateWithLifecycle()
     var user by remember { mutableStateOf(vm.value(Account.MQTT, "user")) }
     var password by remember { mutableStateOf(vm.value(Account.MQTT, "password")) }
     var token by remember { mutableStateOf(vm.value(Account.HA, "token")) }
@@ -63,12 +65,12 @@ fun SetupScreen(vm: SetupViewModel, back: () -> Unit) {
     val idle = !setup.running && busy == null
 
     Column(Modifier.imePadding()) {
-        Page("Automatyczna konfiguracja") {
-            item { TextButton(onClick = back) { Text("Wróć") } }
+        Page("Automatyczna konfiguracja", { TextButton(onClick = back) { Text("Wróć") } }) {
             item {
                 Section("1. Login i hasło Mosquitto") {
                     Note("Homedroid → moduł Eclipse Mosquitto → Manage. Skopiuj je i wklej tutaj.")
                     OutlinedButton(onClick = vm::openHomedroid) { Text("Otwórz Homedroida") }
+                    ActionStatus(vm, MOSQUITTO)
                     SecretField(user, { user = it }, "Użytkownik", secret = false)
                     SecretField(password, { password = it }, "Hasło", secret = true)
                 }
@@ -85,6 +87,7 @@ fun SetupScreen(vm: SetupViewModel, back: () -> Unit) {
                             }
                         },
                     ) { Text("Otwórz stronę z tokenami") }
+                    ActionStatus(vm, TOKEN)
                     SecretField(token, { token = it }, "Token długoterminowy", secret = true)
                 }
             }
@@ -104,11 +107,9 @@ fun SetupScreen(vm: SetupViewModel, back: () -> Unit) {
                     if (!setup.running && setup.steps.isNotEmpty()) {
                         Note("Popraw to, co ma ostrzeżenie, i uruchom ponownie. Gotowe gniazdka i integracje nie zostaną zmienione drugi raz.")
                     }
-                    busy?.let { Note(it) }
-                    ResultText(result)
                 }
             }
-            item { AddByAddress(idle, vm::addByAddress) }
+            item { AddByAddress(vm, idle, vm::addByAddress) }
         }
     }
 }

@@ -27,7 +27,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -59,13 +58,16 @@ import app.homeserver.configurator.onboarding.configureTasmota
 import app.homeserver.configurator.onboarding.ensureYeelightLan
 import app.homeserver.configurator.onboarding.scanNetwork
 import app.homeserver.configurator.scan.Ecosystem
+import app.homeserver.configurator.ui.ActionStatus
 import app.homeserver.configurator.ui.BaseViewModel
 import app.homeserver.configurator.ui.Note
 import app.homeserver.configurator.ui.Page
-import app.homeserver.configurator.ui.ResultText
 import app.homeserver.configurator.ui.SecretField
 import app.homeserver.configurator.ui.Section
 import kotlinx.coroutines.flow.MutableStateFlow
+
+private const val SCAN = "scan"
+const val ADDRESS = "address"
 
 class DevicesViewModel(app: AppContainer) : BaseViewModel(app) {
     val devices = app.db.devices().observe().state(emptyList())
@@ -82,9 +84,9 @@ class DevicesViewModel(app: AppContainer) : BaseViewModel(app) {
         }
     }
 
-    fun addByAddress(input: String) = action("Sprawdzam $input…") { addByAddress(app, input) }
+    fun addByAddress(input: String) = action("Sprawdzam $input…", ADDRESS) { addByAddress(app, input) }
 
-    fun clearList() = action("Czyszczę listę…") {
+    fun clearList() = action("Czyszczę listę…", SCAN) {
         app.db.devices().clear()
         null
     }
@@ -184,7 +186,6 @@ fun DevicesScreen(vm: DevicesViewModel) {
     val devices by vm.devices.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
-    val result by vm.result.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf<Ecosystem?>(null) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     val shown = devices.filter { filter == null || it.ecosystem == filter }
@@ -193,12 +194,10 @@ fun DevicesScreen(vm: DevicesViewModel) {
         item {
             Section("Skaner LAN") {
                 Button(onClick = vm::scan, enabled = busy == null, modifier = Modifier.fillMaxWidth()) { Text("Skanuj sieć") }
-                progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth()) }
-                busy?.let { Note(it) }
-                if (openId == null) ResultText(result)
+                ActionStatus(vm, SCAN, progress)
             }
         }
-        item { AddByAddress(busy == null, vm::addByAddress) }
+        item { AddByAddress(vm, busy == null, vm::addByAddress) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { FilterChip(filter == null, { filter = null }, { Text("Wszystkie ${devices.size}") }) }
@@ -230,7 +229,7 @@ fun DevicesScreen(vm: DevicesViewModel) {
 
 /** Wyjście awaryjne, gdy skan pominie urządzenie. */
 @Composable
-fun AddByAddress(enabled: Boolean, onAdd: (String) -> Unit) {
+fun AddByAddress(vm: BaseViewModel, enabled: Boolean, onAdd: (String) -> Unit) {
     var address by rememberSaveable { mutableStateOf("") }
     Section("Brakuje urządzenia?") {
         SecretField(
@@ -238,6 +237,7 @@ fun AddByAddress(enabled: Boolean, onAdd: (String) -> Unit) {
             hint = "Może być sama końcówka, np. 118",
         )
         OutlinedButton(onClick = { onAdd(address) }, enabled = enabled && address.isNotBlank()) { Text("Sprawdź i dodaj") }
+        ActionStatus(vm, ADDRESS)
     }
 }
 
@@ -245,7 +245,6 @@ fun AddByAddress(enabled: Boolean, onAdd: (String) -> Unit) {
 @Composable
 private fun DeviceSheet(d: DeviceEntity, vm: DevicesViewModel, close: () -> Unit) {
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val result by vm.result.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -302,8 +301,7 @@ private fun DeviceSheet(d: DeviceEntity, vm: DevicesViewModel, close: () -> Unit
             }
             OutlinedButton(onClick = { copy(context, vm.yaml(d), sensitive = false) }) { Text("Kopiuj YAML do HA") }
             Note(OnboardingReport.nextStep(d.ecosystem))
-            busy?.let { LinearProgressIndicator(Modifier.fillMaxWidth()); Note(it) }
-            ResultText(result)
+            ActionStatus(vm)
         }
     }
     if (confirmRelay) {

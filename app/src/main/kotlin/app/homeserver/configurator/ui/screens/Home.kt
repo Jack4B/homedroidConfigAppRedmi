@@ -4,7 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -12,6 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -23,6 +31,7 @@ import app.homeserver.configurator.battery.GuardStatus
 import app.homeserver.configurator.battery.ManualOverride
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.homedroid.HomedroidState
+import app.homeserver.configurator.ui.ActionStatus
 import app.homeserver.configurator.ui.BaseViewModel
 import app.homeserver.configurator.ui.Note
 import app.homeserver.configurator.ui.Page
@@ -40,6 +49,10 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 
+private const val SERVER = "server"
+private const val HOMEDROID = "homedroid"
+private const val DOZE = "doze"
+
 data class Services(val ha: Boolean? = null, val mqtt: Boolean? = null) {
     val ready: Boolean get() = ha == true && mqtt == true
 }
@@ -49,7 +62,6 @@ class HomeViewModel(app: AppContainer) : BaseViewModel(app) {
     val guard = app.guardStatus
     val root = MutableStateFlow<Boolean?>(null)
     val dozeOk = MutableStateFlow<Boolean?>(null)
-    val hasInfrared = app.infrared.available
 
     /** Odpytuje tylko wtedy, gdy ekran jest widoczny. */
     val services = flow {
@@ -87,18 +99,18 @@ class HomeViewModel(app: AppContainer) : BaseViewModel(app) {
     fun cancelInstall() = app.homedroid.cancelInstall()
 
     fun openHomedroid() {
-        if (!app.homedroid.open()) show(ActionResult(false, "Nie udało się otworzyć Homedroida"))
+        if (!app.homedroid.open()) show(ActionResult(false, "Nie udało się otworzyć Homedroida"), HOMEDROID)
     }
 
-    fun disableDoze() = action("Wyłączam optymalizację baterii…") {
+    fun disableDoze() = action("Wyłączam optymalizację baterii…", DOZE) {
         app.homedroid.disableDoze().also { refreshDoze() }
     }
 
-    fun testInfrared() = action("Wysyłam sygnał IR…") {
-        if (dryRun) ActionResult(true, "[DRY-RUN] Wysłano by ramkę testową IR") else app.infrared.test()
-    }
+    fun setWatch(on: Boolean) = app.settings.update { it.copy(watchServer = on) }
 
-    fun setDryRun(on: Boolean) = app.settings.update { it.copy(dryRun = on) }
+    fun restartHa() = action("Zatrzymuję Home Assistanta, to może potrwać do 1,5 minuty…", SERVER) {
+        if (dryRun) ActionResult(true, "[DRY-RUN] Uruchomiono by ponownie Home Assistanta") else app.server.restartHa()
+    }
 
     fun setOverride(value: ManualOverride) = app.settings.update { it.copy(manualOverride = value) }
 }
@@ -109,7 +121,6 @@ fun WizardScreen(vm: HomeViewModel, leave: (route: String) -> Unit) {
     val services by vm.services.collectAsStateWithLifecycle()
     val doze by vm.dozeOk.collectAsStateWithLifecycle()
     val root by vm.root.collectAsStateWithLifecycle()
-    val result by vm.result.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
         vm.onVisible()
         onPauseOrDispose { }
@@ -134,7 +145,7 @@ fun WizardScreen(vm: HomeViewModel, leave: (route: String) -> Unit) {
                     if (doze == true) "wyłączona dla tej aplikacji i Homedroida" else "system może usypiać serwer",
                 )
                 if (doze != true) Button(onClick = vm::disableDoze) { Text("Wyłącz optymalizację") }
-                ResultText(result)
+                ActionStatus(vm, DOZE)
             }
         }
         item {
@@ -143,6 +154,7 @@ fun WizardScreen(vm: HomeViewModel, leave: (route: String) -> Unit) {
                 Text("2. Zainstaluj moduł Eclipse Mosquitto i zapisz login oraz hasło z ekranu Manage.")
                 Text("3. Zainstaluj moduł Home Assistant. Pierwszy start może potrwać kilka minut.")
                 Button(onClick = vm::openHomedroid, enabled = homedroid.installed != null) { Text("Otwórz Homedroida") }
+                ActionStatus(vm, HOMEDROID)
             }
         }
         item {
@@ -201,36 +213,32 @@ private fun ServiceRows(services: Services) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -> Unit, openSetup: () -> Unit) {
+fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -> Unit, openSetup: () -> Unit, openSettings: () -> Unit) {
     val homedroid by vm.homedroid.collectAsStateWithLifecycle()
     val services by vm.services.collectAsStateWithLifecycle()
     val root by vm.root.collectAsStateWithLifecycle()
     val battery by vm.battery.collectAsStateWithLifecycle()
     val guard by vm.guard.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val result by vm.result.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
         vm.onVisible()
         onPauseOrDispose { }
     }
-    Page("Serwer domowy") {
+    var confirm by remember { mutableStateOf(false) }
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    Page("Serwer domowy", { IconButton(onClick = openSettings) { Icon(Icons.Default.Settings, "Ustawienia") } }) {
         item {
-            Section("Urządzenia w Home Assistancie") {
-                Note("Podaj hasło Mosquitto i token HA, a resztę aplikacja zrobi sama.")
-                Button(onClick = openSetup, modifier = Modifier.fillMaxWidth()) { Text("Skonfiguruj automatycznie") }
-            }
-        }
-        item {
-            Section("Homedroid") {
-                HomedroidInstall(homedroid, vm)
+            Section("Serwer") {
                 ServiceRows(services)
                 StatusRow("Root", root, when (root) { true -> "dostępny"; false -> "brak dostępu"; null -> "sprawdzam…" })
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = openWizard) { Text("Krok 1: Homedroid") }
-                    OutlinedButton(onClick = vm::testInfrared, enabled = vm.hasInfrared || settings.dryRun) { Text("Test IR") }
-                }
-                if (!vm.hasInfrared) Note("System nie zgłasza nadajnika podczerwieni.")
-                ResultText(result)
+                SwitchRow(
+                    "Pilnuj serwera",
+                    "Uruchamia Homedroida, gdy zniknie, i restartuje Home Assistanta, gdy przestanie odpowiadać. Wymaga roota.",
+                    settings.watchServer, vm::setWatch,
+                )
+                if (settings.watchServer && !settings.guardEnabled) Note("Zacznie działać po włączeniu strażnika w zakładce Bateria.")
+                OutlinedButton(onClick = { confirm = true }, enabled = busy == null && root == true) { Text("Uruchom ponownie Home Assistanta") }
+                ActionStatus(vm, SERVER)
             }
         }
         item {
@@ -251,14 +259,30 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
             }
         }
         item {
-            Section("Bezpieczne próby") {
-                SwitchRow(
-                    "Tryb Dry-Run",
-                    "Symuluje instalację, konfigurację gniazdek i sterowanie ładowaniem. Niczego nie zmienia.",
-                    settings.dryRun, vm::setDryRun,
-                )
+            Section("Urządzenia w Home Assistancie") {
+                Note("Podaj hasło Mosquitto i token HA, a resztę aplikacja zrobi sama.")
+                Button(onClick = openSetup, modifier = Modifier.fillMaxWidth()) { Text("Skonfiguruj automatycznie") }
             }
         }
+        item {
+            Section("Aplikacja Homedroid") {
+                HomedroidInstall(homedroid, vm)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = vm::openHomedroid, enabled = homedroid.installed != null) { Text("Otwórz") }
+                    OutlinedButton(onClick = openWizard) { Text("Pierwsze kroki") }
+                }
+                ActionStatus(vm, HOMEDROID)
+            }
+        }
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Uruchomić ponownie Home Assistanta?") },
+            text = { Text("Przez 1–3 minuty panel i automatyzacje nie będą działać.") },
+            confirmButton = { TextButton(onClick = { confirm = false; vm.restartHa() }) { Text("Uruchom ponownie") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Anuluj") } },
+        )
     }
 }
 

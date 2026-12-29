@@ -39,6 +39,10 @@ data class AppSettings(
     val lastTune: String? = null,
     val rebootRescue: Boolean = true,
     val lastRescueAt: Long = 0,
+    /** Pilnuj Homedroida i Home Assistanta. */
+    val watchServer: Boolean = true,
+    /** Wersja HA, która przeszła już drugi start po aktualizacji. */
+    val haVersion: String? = null,
 )
 
 /**

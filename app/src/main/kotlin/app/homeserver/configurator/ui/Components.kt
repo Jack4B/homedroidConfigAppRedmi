@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -38,16 +39,22 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homeserver.configurator.core.ActionResult
 
 @Composable
-fun Page(title: String, content: LazyListScope.() -> Unit) {
+fun Page(title: String, action: (@Composable () -> Unit)? = null, content: LazyListScope.() -> Unit) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        item { Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() }) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f).semantics { heading() })
+                action?.invoke()
+            }
+        }
         content()
     }
 }
@@ -94,6 +101,20 @@ fun ResultText(result: ActionResult?) {
         )
         Text(result.message, style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+/** Postęp i wynik akcji uruchomionej w sekcji [at]. */
+@Composable
+fun ActionStatus(vm: BaseViewModel, at: String = "", progress: Float? = null) {
+    val place by vm.place.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val result by vm.result.collectAsStateWithLifecycle()
+    if (place != at) return
+    busy?.let {
+        if (progress != null) LinearProgressIndicator({ progress }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+        Note(it)
+    }
+    ResultText(result)
 }
 
 @Composable

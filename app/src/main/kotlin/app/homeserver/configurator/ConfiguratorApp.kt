@@ -2,6 +2,7 @@ package app.homeserver.configurator
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
 import androidx.room.Room
 import app.homeserver.configurator.battery.AutoTune
 import app.homeserver.configurator.battery.BatteryGuard
@@ -23,6 +24,8 @@ import app.homeserver.configurator.data.EventLog
 import app.homeserver.configurator.data.SecretStore
 import app.homeserver.configurator.data.SettingsStore
 import app.homeserver.configurator.homedroid.HomedroidManager
+import app.homeserver.configurator.homedroid.ServerRoot
+import app.homeserver.configurator.homedroid.ServerWatch
 import app.homeserver.configurator.integrations.Account
 import app.homeserver.configurator.integrations.AccountService
 import app.homeserver.configurator.integrations.CameraClient
@@ -140,6 +143,21 @@ class AppContainer(
         log = { text, error -> if (error) events.error("Tasmota", text) else events.info("Tasmota", text) },
     )
 
+    val server = ServerRoot(root, context.packageName) {
+        homedroid.state.value.installed?.packageName ?: homedroid.run { refreshInstalled(); state.value.installed?.packageName }
+    }
+    val serverWatch = ServerWatch(
+        // W trakcie instalacji Homedroid znika celowo.
+        probe = { settings.settings.value.let { if (it.watchServer && !it.dryRun && homedroid.state.value.step == null) server.probe() else null } },
+        haAnswers = { ServerRoot.haAnswers(HA_PORT) },
+        start = server::start,
+        restartHa = server::restartHa,
+        knownVersion = { settings.settings.value.haVersion },
+        saveVersion = { v -> settings.update { it.copy(haVersion = v) } },
+        log = { text, error -> if (error) events.error("Serwer", text) else events.info("Serwer", text) },
+        now = SystemClock::elapsedRealtime,
+    )
+
     private fun logGuard(message: String, error: Boolean) =
         if (error) events.error("Battery Guard", message) else events.info("Battery Guard", message)
 
@@ -156,6 +174,11 @@ class AppContainer(
     suspend fun isHaOnline(): Boolean {
         val url = accounts.value(Account.HA, "url").toHttpUrlOrNull() ?: return false
         return Net.isPortOpen(url.host, url.port)
+    }
+
+    private companion object {
+        /** Stały port modułu Home Assistant w Homedroidzie. */
+        const val HA_PORT = 8123
     }
 
     suspend fun isMqttOnline(): Boolean = accounts.mqtt().let { Net.isPortOpen(it.host, it.port) }

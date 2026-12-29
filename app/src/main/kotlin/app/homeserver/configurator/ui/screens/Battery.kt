@@ -2,7 +2,6 @@ package app.homeserver.configurator.ui.screens
 
 import android.Manifest
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,11 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RangeSlider
@@ -26,30 +22,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.homeserver.configurator.AppContainer
-import app.homeserver.configurator.BuildConfig
 import app.homeserver.configurator.battery.BackendMode
 import app.homeserver.configurator.battery.BatteryGuardService
 import app.homeserver.configurator.battery.GuardConfig
 import app.homeserver.configurator.battery.ManualOverride
 import app.homeserver.configurator.battery.RebootRescue
 import app.homeserver.configurator.core.ActionResult
-import app.homeserver.configurator.data.BackupCrypto
-import app.homeserver.configurator.data.BackupPayload
 import app.homeserver.configurator.data.BatterySample
+import app.homeserver.configurator.ui.ActionStatus
 import app.homeserver.configurator.ui.BaseViewModel
 import app.homeserver.configurator.ui.ChartPoint
 import app.homeserver.configurator.ui.HistoryChart
 import app.homeserver.configurator.ui.Note
 import app.homeserver.configurator.ui.Page
 import app.homeserver.configurator.ui.Palette
-import app.homeserver.configurator.ui.ResultText
-import app.homeserver.configurator.ui.SecretField
 import app.homeserver.configurator.ui.Section
 import app.homeserver.configurator.ui.StatusRow
 import app.homeserver.configurator.ui.SwitchRow
@@ -67,6 +58,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private const val TUNE = "tune"
+private const val KERNEL = "kernel"
+private const val LOG = "log"
 
 data class History(val window: LongRange, val samples: List<BatterySample>)
 
@@ -102,7 +97,7 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
     fun setMode(mode: BackendMode) = app.settings.update { it.copy(backendMode = mode) }
     fun setOverride(value: ManualOverride) = app.settings.update { it.copy(manualOverride = value) }
 
-    fun testKernel() = action("Sprawdzam węzły jądra…") { progress ->
+    fun testKernel() = action("Sprawdzam węzły jądra…", KERNEL) { progress ->
         if (dryRun) return@action ActionResult(true, "[DRY-RUN] Sprawdzono by kolejno węzły jądra, każdy do 35 s")
         if (guard.value.paused) return@action ActionResult(false, "Strażnik właśnie wstrzymuje ładowanie. Wybierz „Ładuj” i powtórz test")
         if (!app.root.isRoot()) return@action ActionResult(false, "Brak roota. Nadaj uprawnienie w Magisku, KernelSU lub APatch")
@@ -117,7 +112,7 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
         }
     }
 
-    fun report(context: android.content.Context) = action("Zbieram dane o ładowaniu…") {
+    fun report(context: android.content.Context) = action("Zbieram dane o ładowaniu…", LOG) {
         val text = app.guardReport.build()
         val send = Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_SUBJECT, "Raport strażnika baterii").putExtra(Intent.EXTRA_TEXT, text)
@@ -136,38 +131,11 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
 
     val needsReboot = app.autoTune.needsReboot
 
-    fun tune() = action("Zaczynam…") { progress -> app.autoTune.run(progress) }
+    fun tune() = action("Zaczynam…", TUNE) { progress -> app.autoTune.run(progress) }
 
-    fun rebootAndFinish() = action("Uruchamiam telefon ponownie…") { app.autoTune.rebootAndFinish() }
+    fun rebootAndFinish() = action("Uruchamiam telefon ponownie…", TUNE) { app.autoTune.rebootAndFinish() }
 
     fun setRescue(on: Boolean) = app.settings.update { it.copy(rebootRescue = on) }
-
-    fun setAutoUpdate(on: Boolean) = app.settings.update { it.copy(autoUpdate = on) }
-
-    fun updateApp() = action("Sprawdzam wydania…") { progress -> app.updater.update(manual = true, progress = progress) }
-
-    fun export(uri: Uri, password: String) = action("Szyfruję kopię…") {
-        val text = withContext(Dispatchers.Default) {
-            BackupCrypto.encrypt(BackupPayload(settings.value, app.secrets.all()), password.toCharArray())
-        }
-        app.files.write(uri, text.toByteArray())
-        ActionResult(true, "Zaszyfrowana kopia zapisana. Bez hasła nie da się jej odczytać.")
-    }
-
-    fun import(context: android.content.Context, uri: Uri, password: String) = action("Odczytuję kopię…") {
-        val text = app.files.read(uri)
-        val payload = withContext(Dispatchers.Default) { BackupCrypto.decrypt(text, password.toCharArray()) }
-        // Węzeł jądra i nazwa pakietu opisują konkretny telefon; po przeniesieniu trzeba je ustalić od nowa.
-        app.settings.update { old ->
-            payload.settings.copy(
-                sysfsNode = old.sysfsNode, badNodes = old.badNodes, nodeTest = old.nodeTest, tuneAfterBoot = false, lastTune = old.lastTune, lastRescueAt = old.lastRescueAt, homedroidPackage = old.homedroidPackage, guard = payload.settings.guard.normalized(),
-            )
-        }
-        app.secrets.all().keys.forEach { app.secrets.put(it, null) }
-        payload.secrets.forEach { (k, v) -> app.secrets.put(k, v) }
-        BatteryGuardService.sync(context)
-        ActionResult(true, "Ustawienia i konta przywrócone")
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -184,20 +152,15 @@ fun BatteryScreen(vm: BatteryViewModel) {
     val result by vm.result.collectAsStateWithLifecycle()
     val needsReboot by vm.needsReboot.collectAsStateWithLifecycle()
     val rivals by vm.rivals.collectAsStateWithLifecycle()
-    var password by remember { mutableStateOf("") }
+    val place by vm.place.collectAsStateWithLifecycle()
+    var advanced by remember { mutableStateOf(false) }
     var allEvents by remember { mutableStateOf(false) }
     val idle = busy == null
 
     // Odmowa powiadomień nie blokuje usługi, ukrywa tylko jej status.
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.setEnabled(context, true) }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        uri?.let { vm.export(it, password); password = "" }
-    }
-    val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { vm.import(context, it, password); password = "" }
-    }
 
-    Page("Bateria i ustawienia") {
+    Page("Bateria") {
         item {
             Section("Battery Guard") {
                 SwitchRow(
@@ -222,32 +185,15 @@ fun BatteryScreen(vm: BatteryViewModel) {
             Section("Sprawdź i ustaw wszystko") {
                 Note("Wyłącza inne programy od ładowania, sprawdza przełączniki jądra i włącza strażnika. Podłącz ładowarkę; potrwa do 5 minut.")
                 Button(onClick = vm::tune, enabled = idle) { Text("Sprawdź i ustaw wszystko") }
-                busy?.let { LinearProgressIndicator(Modifier.fillMaxWidth()); Note(it) }
-                if (idle) settings.lastTune?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                ActionStatus(vm, TUNE)
+                // Świeży wynik jest już wyżej; zapisany pokazujemy po ponownym otwarciu aplikacji.
+                if (place != TUNE || (idle && result == null)) settings.lastTune?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 if (needsReboot) {
                     Button(onClick = vm::rebootAndFinish, enabled = idle) { Text("Uruchom ponownie i dokończ") }
                 }
-                SwitchRow(
-                    "Ratunkowy restart",
-                    "Poniżej ${RebootRescue.PERCENT}%, gdy ładowarka jest podłączona, a ładowanie nie wraca. Najwyżej raz na 6 godzin.",
-                    settings.rebootRescue, vm::setRescue,
-                )
             }
         }
         item { Thresholds(settings.guard, vm::setConfig) }
-        item {
-            Section("Sposób odcinania") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BackendMode.entries.forEach { m -> FilterChip(settings.backendMode == m, { vm.setMode(m) }, { Text(m.label) }) }
-                }
-                Note("Auto próbuje kolejno: węzeł jądra, gniazdko Tasmota, webhook HA. Przechodzi dalej, gdy pomiar prądu nie potwierdzi zatrzymania.")
-                Note("Węzeł jądra: ${settings.sysfsNode ?: "jeszcze niepotwierdzony"}")
-                Note("Gniazdko ładowarki: ${settings.chargerPlugName ?: "nie wybrano (zakładka Skaner)"}")
-                Button(onClick = vm::testKernel, enabled = idle) { Text("Testuj przełącznik kernela") }
-                busy?.let { LinearProgressIndicator(Modifier.fillMaxWidth()); Note(it) }
-                ResultText(result)
-            }
-        }
         item {
             Section("Historia") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -273,32 +219,31 @@ fun BatteryScreen(vm: BatteryViewModel) {
             }
         }
         item {
-            Section("Aktualizacje aplikacji") {
-                Note("Zainstalowana wersja: ${BuildConfig.VERSION_NAME}")
+            Section("Zaawansowane") {
                 SwitchRow(
-                    "Aktualizuj automatycznie", "Sprawdza GitHuba dwa razy na dobę. Cicha instalacja wymaga roota.",
-                    settings.autoUpdate, vm::setAutoUpdate,
+                    "Ratunkowy restart",
+                    "Poniżej ${RebootRescue.PERCENT}%, gdy ładowarka jest podłączona, a ładowanie nie wraca. Najwyżej raz na 6 godzin.",
+                    settings.rebootRescue, vm::setRescue,
                 )
-                OutlinedButton(onClick = vm::updateApp, enabled = idle) { Text("Sprawdź teraz") }
-                busy?.let { Note(it) }
-                ResultText(result)
-            }
-        }
-        item {
-            Section("Kopia ustawień") {
-                Note("Obejmuje progi, konta, hasła i klucze. Plik jest zaszyfrowany hasłem, którego aplikacja nie zapisuje.")
-                SecretField(password, { password = it }, "Hasło kopii (min. 8 znaków)", secret = true)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { save.launch("homedroid_config_backup.hdcfg") }, enabled = idle && password.length >= 8) { Text("Eksportuj") }
-                    OutlinedButton(onClick = { load.launch(arrayOf("*/*")) }, enabled = idle && password.length >= 8) { Text("Importuj") }
+                if (advanced) {
+                    Text("Sposób odcinania", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BackendMode.entries.forEach { m -> FilterChip(settings.backendMode == m, { vm.setMode(m) }, { Text(m.label) }) }
+                    }
+                    Note("Auto próbuje kolejno: węzeł jądra, gniazdko Tasmota, webhook HA. Przechodzi dalej, gdy pomiar prądu nie potwierdzi zatrzymania.")
+                    Note("Węzeł jądra: ${settings.sysfsNode ?: "jeszcze niepotwierdzony"}")
+                    Note("Gniazdko ładowarki: ${settings.chargerPlugName ?: "nie wybrano (zakładka Skaner)"}")
+                    OutlinedButton(onClick = vm::testKernel, enabled = idle) { Text("Testuj przełącznik kernela") }
+                    ActionStatus(vm, KERNEL)
                 }
-                Note("Import zastępuje bieżące ustawienia i zapisane konta.")
+                TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Zwiń" else "Sposób odcinania i test przełącznika") }
             }
         }
         item {
             Section("Dziennik") {
                 Note("Raport zbiera historię, dziennik i stan ładowania w jądrze. Nie zawiera haseł ani adresów.")
                 OutlinedButton(onClick = { vm.report(context) }, enabled = idle) { Text("Wyślij raport") }
+                ActionStatus(vm, LOG)
                 if (events.isEmpty()) Note("Brak zdarzeń.")
                 val format = remember { SimpleDateFormat("d.MM HH:mm:ss", Locale.getDefault()) }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

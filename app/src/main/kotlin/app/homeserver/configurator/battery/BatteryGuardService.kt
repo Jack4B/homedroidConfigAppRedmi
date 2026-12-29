@@ -32,6 +32,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -94,16 +95,13 @@ class BatteryGuardService : LifecycleService() {
         loop = lifecycleScope.launch(Dispatchers.IO) {
             launch { app.refreshRivals() }
             // Osobno, bo gniazdko bez prądu odpowiada dopiero po limicie czasu, a strażnik nie może czekać.
+            launch { every(PLUGS_MS, "Tasmota") { app.plugKeeper.check() } }
             launch {
-                while (true) {
-                    try {
-                        app.plugKeeper.check()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        app.events.error("Tasmota", "Sprawdzanie gniazdek: ${e.message ?: e.javaClass.simpleName}")
+                app.settings.settings.map { it.watchServer && !it.dryRun }.distinctUntilChanged().collectLatest { on ->
+                    if (on) {
+                        app.server.protect()
+                        every(SERVER_MS, "Serwer") { app.serverWatch.check() }
                     }
-                    delay(PLUGS_MS)
                 }
             }
             launch {
@@ -123,6 +121,19 @@ class BatteryGuardService : LifecycleService() {
                 WatchdogReceiver.schedule(this@BatteryGuardService)
                 delay(TICK_MS)
             }
+        }
+    }
+
+    private suspend fun every(ms: Long, tag: String, work: suspend () -> Unit) {
+        while (true) {
+            try {
+                work()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app.events.error(tag, "Sprawdzanie: ${e.message ?: e.javaClass.simpleName}")
+            }
+            delay(ms)
         }
     }
 
@@ -245,6 +256,7 @@ class BatteryGuardService : LifecycleService() {
         private const val ALERT_CHANNEL = "not_charging"
         private const val ALERT_ID = 2
         private const val PLUGS_MS = 3 * 60_000L
+        private const val SERVER_MS = 60_000L
         private const val TICK_MS = 15_000L
         private const val LEARN_TICKS = 240
         private const val SAMPLE_MS = 60_000L

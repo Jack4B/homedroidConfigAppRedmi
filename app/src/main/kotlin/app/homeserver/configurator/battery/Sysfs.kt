@@ -223,9 +223,33 @@ class SysfsBackend(
         return restored && sent
     }
 
-    /** Wołane przy każdym obiegu pętli strażnika podczas pauzy. */
+    /** Węzły, które podczas tej pauzy potwierdziły odczytem, że są wyłączone. */
+    private val seenOff = mutableSetOf<String>()
+    private var resetLoggedAt = 0L
+
+    /**
+     * Wołane przy każdym obiegu pętli strażnika podczas pauzy. Zanik prądu albo przełożenie kabla
+     * przywraca w jądrze wartość „ładuj”, czego przy pełnej baterii nie widać ani po prądzie, ani po poziomie.
+     */
     suspend fun heartbeat() {
-        root.run("touch $HEARTBEAT")
+        val nodes = settings.ledger.touchedNodes.mapNotNull(ChargeNodes::byId)
+        val read = nodes.joinToString("") { "; echo \"${it.path}=\$(cat ${it.path} 2>/dev/null)\"" }
+        val values = root.run("touch $HEARTBEAT$read").out.associate { it.substringBefore('=') to it.substringAfter('=', "").trim() }
+        seenOff.retainAll(nodes.map { it.id }.toSet())
+        for (node in nodes) {
+            val value = values[node.path]?.takeIf { it.isNotEmpty() } ?: continue
+            // Część węzłów zawsze odczytuje się jak „ładuj”, więc liczy się tylko zmiana w trakcie pauzy.
+            if (value != node.on) {
+                seenOff += node.id
+            } else if (node.id in seenOff) {
+                write(node, false)
+                val now = System.currentTimeMillis()
+                if (now - resetLoggedAt >= RESET_LOG_MS) {
+                    resetLoggedAt = now
+                    log("${node.path.substringAfterLast('/')} wrócił do „ładuj” (zanik prądu lub przełożony kabel), wstrzymuję ponownie", false)
+                }
+            }
+        }
     }
 
     /**
@@ -242,6 +266,7 @@ class SysfsBackend(
         const val RESUME_SECONDS = 25
         const val MIN_BASE_MA = 200
         const val STEADY_SECONDS = 3
+        private const val RESET_LOG_MS = 10 * 60_000L
         private const val HEARTBEAT = "/data/local/tmp/hdconfig_guard.hb"
         private const val PID = "/data/local/tmp/hdconfig_guard.pid"
         private const val STALE_SECONDS = 180

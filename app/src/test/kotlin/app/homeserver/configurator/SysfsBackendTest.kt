@@ -39,7 +39,8 @@ class SysfsBackendTest {
                 nodes[path] = m.groupValues[1]
                 if (latching && path == CMD && m.groupValues[1] == "0 1") latched = true
             }
-            return ShellResult(true, emptyList(), emptyList())
+            val cat = Regex("""echo "([^=]+)=\$\(cat""").findAll(command).map { it.groupValues[1] }
+            return ShellResult(true, cat.map { "$it=${nodes[it]} " }.toList(), emptyList())
         }
         fun read(): BatteryReading {
             val flows = plugged && !latched && nodes[CMD] == "0 0" && nodes[SUSPEND] == "0"
@@ -78,6 +79,19 @@ class SysfsBackendTest {
         assertEquals(listOf(true, false), tests.map { it.works })
         assertTrue(tests[1].detail, "nie widać skutku" in tests[1].detail)
         assertTrue("brak dowodu to nie awaria", settings.settings.value.badNodes.isEmpty())
+    }
+
+    @Test fun `pause survives a power cut that resets the node`() = runTest {
+        val kernel = Kernel(latching = false)
+        val sysfs = backend(kernel)
+        sysfs.probe(leavePaused = true)
+        sysfs.heartbeat()
+        kernel.nodes[SUSPEND] = "0" // przełożony kabel
+        sysfs.heartbeat()
+        assertEquals("1", kernel.nodes[SUSPEND])
+        assertTrue(sysfs.setCharging(true))
+        sysfs.heartbeat()
+        assertEquals("po wznowieniu niczego nie odcina", "0", kernel.nodes[SUSPEND])
     }
 
     @Test fun `forcing distrusts the node only when the charger is connected`() = runTest {

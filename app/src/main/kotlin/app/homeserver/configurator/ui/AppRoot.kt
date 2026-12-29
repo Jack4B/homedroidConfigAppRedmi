@@ -44,6 +44,8 @@ import app.homeserver.configurator.ui.screens.DevicesViewModel
 import app.homeserver.configurator.ui.screens.HomeViewModel
 import app.homeserver.configurator.ui.screens.OnboardingScreen
 import app.homeserver.configurator.ui.screens.OnboardingViewModel
+import app.homeserver.configurator.ui.screens.SettingsScreen
+import app.homeserver.configurator.ui.screens.SettingsViewModel
 import app.homeserver.configurator.ui.screens.SetupScreen
 import app.homeserver.configurator.ui.screens.SetupViewModel
 import app.homeserver.configurator.ui.screens.WizardScreen
@@ -59,6 +61,7 @@ object Routes {
     const val ONBOARDING = "onboarding"
     const val BATTERY = "battery"
     const val SETUP = "setup"
+    const val SETTINGS = "settings"
 }
 
 @Composable
@@ -117,6 +120,7 @@ fun AppRoot(container: AppContainer, start: String? = null) {
                         openWizard = { nav.navigate(Routes.WIZARD) },
                         openBattery = { tab(Routes.BATTERY) },
                         openSetup = { nav.navigate(Routes.SETUP) },
+                        openSettings = { nav.navigate(Routes.SETTINGS) },
                     )
                 }
                 composable(Routes.DEVICES) { DevicesScreen(containerViewModel(container) { DevicesViewModel(it) }) }
@@ -137,6 +141,7 @@ fun AppRoot(container: AppContainer, start: String? = null) {
                 }
                 composable(Routes.ONBOARDING) { OnboardingScreen(containerViewModel(container) { OnboardingViewModel(it) }) { nav.navigate(Routes.SETUP) } }
                 composable(Routes.SETUP) { SetupScreen(containerViewModel(container) { SetupViewModel(it) }) { nav.popBackStack() } }
+                composable(Routes.SETTINGS) { SettingsScreen(containerViewModel(container) { SettingsViewModel(it) }) { nav.popBackStack() } }
                 composable(Routes.BATTERY) { BatteryScreen(containerViewModel(container) { BatteryViewModel(it) }) }
             }
         }

@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -26,10 +25,10 @@ import app.homeserver.configurator.onboarding.Match
 import app.homeserver.configurator.onboarding.OnboardingReport
 import app.homeserver.configurator.onboarding.configureTasmota
 import app.homeserver.configurator.scan.Ecosystem
+import app.homeserver.configurator.ui.ActionStatus
 import app.homeserver.configurator.ui.BaseViewModel
 import app.homeserver.configurator.ui.Note
 import app.homeserver.configurator.ui.Page
-import app.homeserver.configurator.ui.ResultText
 import app.homeserver.configurator.ui.Section
 import app.homeserver.configurator.ui.StatusRow
 import app.homeserver.configurator.ui.SwitchRow
@@ -37,12 +36,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.text.DateFormat
 import java.util.Date
 
+private const val COMPARE = "compare"
+private const val PLUGS = "plugs"
+private const val FILES = "files"
+
 class OnboardingViewModel(app: AppContainer) : BaseViewModel(app) {
     val devices = app.db.devices().observe().state(emptyList())
     val matches = MutableStateFlow<List<Match>?>(null)
     val includeSecrets = MutableStateFlow(false)
 
-    fun compare() = action("Pobieram encje z Home Assistanta…") {
+    fun compare() = action("Pobieram encje z Home Assistanta…", COMPARE) {
         val client = app.accounts.homeAssistant() ?: return@action ActionResult(false, "Dodaj token Home Assistanta w zakładce Konta")
         val list = app.db.devices().all()
         val result = HaMatcher.match(list, client.snapshot())
@@ -50,7 +53,7 @@ class OnboardingViewModel(app: AppContainer) : BaseViewModel(app) {
         ActionResult(true, "Porównano urządzeń: ${list.size}, brakuje w HA: ${result.count { it.presence == HaPresence.MISSING }}")
     }
 
-    fun configureAll() = action("Sprawdzam Mosquitto…") { progress ->
+    fun configureAll() = action("Sprawdzam Mosquitto…", PLUGS) { progress ->
         val list = app.db.devices().all().filter { it.ecosystem == Ecosystem.TASMOTA && it.ip != null }
         if (list.isEmpty()) return@action ActionResult(false, "Skaner nie znalazł żadnej Tasmoty")
         if (!dryRun) {
@@ -90,12 +93,12 @@ class OnboardingViewModel(app: AppContainer) : BaseViewModel(app) {
         return listOf(Triple(YAML, "application/yaml", yaml), Triple(REPORT, "text/markdown", report))
     }
 
-    fun exportDownloads() = action("Zapisuję pliki…") {
+    fun exportDownloads() = action("Zapisuję pliki…", FILES) {
         val saved = files().map { (name, mime, text) -> app.files.toDownloads(name, mime, text.toByteArray()) }
         ActionResult(true, "Zapisano: ${saved.joinToString()}")
     }
 
-    fun exportTo(uri: Uri, name: String) = action("Zapisuję $name…") {
+    fun exportTo(uri: Uri, name: String) = action("Zapisuję $name…", FILES) {
         app.files.write(uri, files().first { it.first == name }.third.toByteArray())
         ActionResult(true, "Zapisano $name")
     }
@@ -111,7 +114,6 @@ fun OnboardingScreen(vm: OnboardingViewModel, openSetup: () -> Unit) {
     val devices by vm.devices.collectAsStateWithLifecycle()
     val matches by vm.matches.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val result by vm.result.collectAsStateWithLifecycle()
     val secrets by vm.includeSecrets.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val idle = busy == null
@@ -130,16 +132,11 @@ fun OnboardingScreen(vm: OnboardingViewModel, openSetup: () -> Unit) {
                 Button(onClick = openSetup, modifier = Modifier.fillMaxWidth()) { Text("Skonfiguruj automatycznie") }
             }
         }
-        if (busy != null || result != null) item {
-            Section(if (busy != null) "W toku" else "Wynik") {
-                busy?.let { LinearProgressIndicator(Modifier.fillMaxWidth()); Note(it) }
-                ResultText(result)
-            }
-        }
         item {
             Section("1. Porównanie z HA") {
                 Note("Urządzenia na liście: ${devices.size}. Najpierw uruchom skan i testy kont.")
                 Button(onClick = vm::compare, enabled = idle && devices.isNotEmpty()) { Text("Porównaj z HA") }
+                ActionStatus(vm, COMPARE)
                 matches?.forEach { m ->
                     StatusRow(m.device.name, m.presence == HaPresence.PRESENT, m.presence.label + (m.evidence?.let { ": $it" } ?: ""))
                 }
@@ -150,6 +147,7 @@ fun OnboardingScreen(vm: OnboardingViewModel, openSetup: () -> Unit) {
                 val n = devices.count { it.ecosystem == Ecosystem.TASMOTA }
                 Note("Znalezionych: $n. Przed każdą zmianą aplikacja zapisuje kopię konfiguracji gniazdka.")
                 Button(onClick = vm::configureAll, enabled = idle && n > 0) { Text("Skonfiguruj wszystkie") }
+                ActionStatus(vm, PLUGS)
             }
         }
         item {
@@ -175,6 +173,7 @@ fun OnboardingScreen(vm: OnboardingViewModel, openSetup: () -> Unit) {
                 OutlinedButton(onClick = { pickReport.launch(OnboardingViewModel.REPORT) }, enabled = idle, modifier = Modifier.fillMaxWidth()) {
                     Text("Zapisz raport w innym miejscu")
                 }
+                ActionStatus(vm, FILES)
             }
         }
     }
