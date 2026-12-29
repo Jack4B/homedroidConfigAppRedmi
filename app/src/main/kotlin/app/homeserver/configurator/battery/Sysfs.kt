@@ -64,14 +64,18 @@ object ChargeVerdict {
     }
 }
 
-/** @property works węzeł zatrzymał ładowanie i umiał je wznowić. */
-data class NodeTest(val node: ChargeNode, val works: Boolean, val detail: String)
+/**
+ * @property works węzeł zatrzymał ładowanie i umiał je wznowić.
+ * @property rests podczas pauzy telefon bierze prąd z ładowarki, a bateria odpoczywa.
+ */
+data class NodeTest(val node: ChargeNode, val works: Boolean, val detail: String, val rests: Boolean = false)
 
 class SysfsBackend(
     private val root: RootExecutor,
     private val settings: SettingsStore,
     private val read: () -> BatteryReading,
     private val log: (String, Boolean) -> Unit,
+    private val now: () -> Long = System::currentTimeMillis,
 ) : ChargeBackend {
     override val id = BackendId.SYSFS
 
@@ -108,7 +112,7 @@ class SysfsBackend(
      * Każdy inny wraca do wartości „ładuj” przed sprawdzeniem następnego.
      *
      * @param retryBad także węzły, które wcześniej zawiodły (test uruchomiony przez użytkownika).
-     * @param all sprawdź wszystkie węzły, a wybierz pierwszy działający.
+     * @param all sprawdź wszystkie węzły i wybierz działający; pierwszeństwo ma ten, przy którym bateria odpoczywa.
      * @param cycles ile razy z rzędu węzeł musi zadziałać.
      */
     suspend fun probe(
@@ -131,6 +135,8 @@ class SysfsBackend(
             }
             delay(1_500)
         }
+        // Przełącznik, który nie rozładowuje baterii, oszczędza jej ciągłej wędrówki między progami.
+        results.firstOrNull { it.works && it.rests }?.let { best -> settings.update { it.copy(sysfsNode = best.node.id) } }
         return results
     }
 
@@ -172,7 +178,7 @@ class SysfsBackend(
             val back = if (strong) ChargeVerdict.resumed(before, on) else ChargeVerdict.backOnSupply(off, on)
             // Pojedynczy dobry odczyt może być przypadkowym wahaniem poboru.
             good = if (back) good + 1 else 0
-            if (good == STEADY_SECONDS) return NodeTest(node, true, "$detail → ${on.currentMa} mA")
+            if (good == STEADY_SECONDS) return NodeTest(node, true, "$detail → ${on.currentMa} mA", rests = abs(off.currentMa) < CurrentSign.MIN_MA)
         }
         // Pełnej baterii ładowarka i tak nie doładowuje od razu, więc brak prądu nie obciąża wtedy węzła.
         val topped = (before.percent ?: 0) >= TOPPED_PERCENT
@@ -199,6 +205,8 @@ class SysfsBackend(
     }
 
     private suspend fun restoreAll(): Boolean {
+        drain = null
+        restingTicks = 0
         val ids = settings.ledger.touchedNodes + listOfNotNull(settings.settings.value.sysfsNode)
         val nodes = ids.mapNotNull(ChargeNodes::byId)
         val ok = nodes.map { write(it, true) }.all { it }
@@ -227,6 +235,58 @@ class SysfsBackend(
         return restored && sent
     }
 
+    /** Drugi węzeł, wyłączony tylko po to, żeby bateria zeszła do progu STOP. */
+    private var drain: ChargeNode? = null
+    private var restingTicks = 0
+    private var drainFailedAt: Long? = null
+
+    /**
+     * Przy niektórych węzłach telefon żyje podczas pauzy z ładowarki i bateria stoi na 100%. Wtedy na czas
+     * schodzenia do [stop] szukamy drugiego węzła, który przełącza telefon na baterię. Ledger pamięta go
+     * tak samo jak pierwszy, więc każde wznowienie i skrypt awaryjny włączają oba.
+     */
+    suspend fun descend(reading: BatteryReading, stop: Int, mayStart: Boolean) {
+        val percent = reading.percent ?: return
+        drain?.let { node ->
+            if (percent <= stop || !reading.plugged) {
+                if (write(node, true)) {
+                    drain = null
+                    log("Bateria ma $percent%, telefon wraca na zasilanie z ładowarki", false)
+                }
+            }
+            return
+        }
+        val inflow = reading.inflowMa
+        val resting = mayStart && reading.plugged && percent > stop + 1 && inflow != null && abs(inflow) < CurrentSign.MIN_MA
+        restingTicks = if (resting) restingTicks + 1 else 0
+        if (restingTicks < REST_TICKS || drainFailedAt.let { it != null && now() - it < DRAIN_RETRY_MS }) return
+        restingTicks = 0
+        val chosen = settings.settings.value.sysfsNode
+        for (node in usable().filter { it.id != chosen }.asReversed()) {
+            val sent = write(node, false)
+            startDeadMan() // skrypt awaryjny musi znać także ten węzeł
+            if (sent && flowsOut()) {
+                drain = node
+                drainFailedAt = null
+                log("Bateria schodzi z $percent% do $stop% (${node.path.substringAfterLast('/')})", false)
+                return
+            }
+            write(node, true)
+        }
+        drainFailedAt = now()
+        log("Żaden przełącznik nie obniża poziomu przy podłączonej ładowarce", true)
+    }
+
+    private suspend fun flowsOut(): Boolean {
+        var good = 0
+        repeat(TEST_SECONDS) {
+            delay(1_000)
+            good = if ((read().inflowMa ?: 0) <= -CurrentSign.MIN_MA) good + 1 else 0
+            if (good == STEADY_SECONDS) return true
+        }
+        return false
+    }
+
     /** Węzły, które podczas tej pauzy potwierdziły odczytem, że są wyłączone. */
     private val seenOff = mutableSetOf<String>()
     private var resetLoggedAt = 0L
@@ -247,9 +307,8 @@ class SysfsBackend(
                 seenOff += node.id
             } else if (node.id in seenOff) {
                 write(node, false)
-                val now = System.currentTimeMillis()
-                if (now - resetLoggedAt >= RESET_LOG_MS) {
-                    resetLoggedAt = now
+                if (now() - resetLoggedAt >= RESET_LOG_MS) {
+                    resetLoggedAt = now()
                     log("${node.path.substringAfterLast('/')} wrócił do „ładuj” (zanik prądu lub przełożony kabel), wstrzymuję ponownie", false)
                 }
             }
@@ -271,6 +330,9 @@ class SysfsBackend(
         const val MIN_BASE_MA = 200
         const val STEADY_SECONDS = 3
         const val TOPPED_PERCENT = 95
+        /** Minuta bez prądu: dopiero wtedy wiadomo, że poziom sam nie spadnie. */
+        const val REST_TICKS = 4
+        private const val DRAIN_RETRY_MS = 60 * 60_000L
         private const val RESET_LOG_MS = 10 * 60_000L
         private const val HEARTBEAT = "/data/local/tmp/hdconfig_guard.hb"
         private const val PID = "/data/local/tmp/hdconfig_guard.pid"

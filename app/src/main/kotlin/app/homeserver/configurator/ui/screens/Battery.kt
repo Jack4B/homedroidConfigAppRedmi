@@ -30,6 +30,7 @@ import app.homeserver.configurator.AppContainer
 import app.homeserver.configurator.battery.BackendMode
 import app.homeserver.configurator.battery.BatteryGuardService
 import app.homeserver.configurator.battery.GuardConfig
+import app.homeserver.configurator.battery.LevelTest
 import app.homeserver.configurator.battery.ManualOverride
 import app.homeserver.configurator.battery.RebootRescue
 import app.homeserver.configurator.core.ActionResult
@@ -171,8 +172,8 @@ fun BatteryScreen(vm: BatteryViewModel) {
                 BatterySummary(battery, guard)
                 if (guard.restingAbove(settings.guard.normalized().stopPercent)) {
                     Note(
-                        "Telefon bierze prąd z ładowarki, a bateria odpoczywa, dlatego sama nie zejdzie do ${settings.guard.normalized().stopPercent}%. " +
-                            "Odłącz ładowarkę na kilka godzin; po podłączeniu strażnik utrzyma niższy poziom.",
+                        "Telefon bierze prąd z ładowarki, a bateria odpoczywa powyżej progu. Strażnik spróbuje sam ją obniżyć do ${settings.guard.normalized().stopPercent}%. " +
+                            "Jeśli widzisz to dłużej niż godzinę, odłącz ładowarkę na kilka godzin.",
                     )
                 }
                 rivals.forEach {
@@ -189,11 +190,22 @@ fun BatteryScreen(vm: BatteryViewModel) {
         }
         item {
             Section("Sprawdź i ustaw wszystko") {
-                Note("Wyłącza inne programy od ładowania, sprawdza przełączniki jądra i włącza strażnika. Podłącz ładowarkę; potrwa do 5 minut.")
+                Note("Chroni Homedroida i Home Assistanta przed zamykaniem, wyłącza inne programy od ładowania, sprawdza przełączniki i włącza oba strażniki. Podłącz ładowarkę; potrwa do 5 minut.")
                 Button(onClick = vm::tune, enabled = idle) { Text("Sprawdź i ustaw wszystko") }
                 ActionStatus(vm, TUNE)
                 // Świeży wynik jest już wyżej; zapisany pokazujemy po ponownym otwarciu aplikacji.
                 if (place != TUNE || (idle && result == null)) settings.lastTune?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                val day = remember { SimpleDateFormat("d.MM HH:mm", Locale.getDefault()) }
+                if (settings.guardEnabled) {
+                    StatusRow(
+                        "Test przy niepełnej baterii", if (settings.levelTestedAt > 0) true else null,
+                        if (settings.levelTestedAt > 0) "zaliczony ${day.format(Date(settings.levelTestedAt))}" else "zrobi się sam przy ${LevelTest.MAX_PERCENT}%",
+                    )
+                    StatusRow(
+                        "Codzienna próba ładowania", if (settings.rehearsedAt > 0) settings.rehearsalOk else null,
+                        if (settings.rehearsedAt > 0) "${if (settings.rehearsalOk) "udana" else "nieudana"} ${day.format(Date(settings.rehearsedAt))}" else "dobę po teście",
+                    )
+                }
                 if (needsReboot) {
                     Button(onClick = vm::rebootAndFinish, enabled = idle) { Text("Uruchom ponownie i dokończ") }
                 }
@@ -220,6 +232,13 @@ fun BatteryScreen(vm: BatteryViewModel) {
                         "Temperatura", "°C", h.samples.map { ChartPoint(it.timestamp, it.temperature) }, 15f..50f, h.window,
                         Palette.temperature, listOf(Threshold(settings.guard.maxTemp, "Limit")),
                     )
+                    val sign = settings.chargingSign
+                    if (sign != 0) {
+                        HistoryChart(
+                            "Prąd baterii", " mA", h.samples.map { ChartPoint(it.timestamp, (it.currentMa * sign).toFloat()) }, -1_500f..1_500f, h.window,
+                            Palette.current, listOf(Threshold(0f, "Powyżej ładuje, poniżej rozładowuje:")),
+                        )
+                    }
                     Note("Dotknij wykresu, aby odczytać wartość.")
                 }
             }

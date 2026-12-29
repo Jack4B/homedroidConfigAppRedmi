@@ -48,6 +48,8 @@ data class BatteryReading(
     val full: Boolean = false,
     /** Mimo podłączonej ładowarki prąd płynie z baterii; wiadomo dopiero po poznaniu znaku prądu. */
     val outflow: Boolean = false,
+    /** Prąd baterii ze znakiem zrozumiałym dla człowieka: plus ładuje, minus rozładowuje. `null`, gdy znak jeszcze nieznany. */
+    val inflowMa: Int? = null,
 )
 
 /**

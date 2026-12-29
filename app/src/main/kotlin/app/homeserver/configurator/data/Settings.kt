@@ -43,6 +43,14 @@ data class AppSettings(
     val watchServer: Boolean = true,
     /** Wersja HA, która przeszła już drugi start po aktualizacji. */
     val haVersion: String? = null,
+    /** Znak prądu podczas ładowania. Zapamiętany, bo bateria trzymana na jednym poziomie niczego więcej nie zdradza. */
+    val chargingSign: Int = 0,
+    /** Kiedy przełączniki przeszły test przy niepełnej baterii; 0, gdy jeszcze nie. */
+    val levelTestedAt: Long = 0,
+    val levelTriedAt: Long = 0,
+    /** Ostatnia codzienna próba: czy po pauzie ładowanie wraca. */
+    val rehearsedAt: Long = 0,
+    val rehearsalOk: Boolean = true,
 )
 
 /**

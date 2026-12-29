@@ -13,6 +13,7 @@ object Palette {
     // Serie wykresów
     val percent = Color(0xFF338CED)
     val temperature = Color(0xFFE76624)
+    val current = Color(0xFF0AAC23)
 }
 
 private val scheme = darkColorScheme(

@@ -59,15 +59,21 @@ class ServerRoot(private val root: RootExecutor, private val own: String, privat
 
     private suspend fun pids(): Set<Int> = root.run("pgrep -f '$HASS'").out.mapNotNull { it.trim().toIntOrNull() }.toSet()
 
-    /** Wyłącza limit procesów potomnych (Android 12+) i usypianie Homedroida oraz tej aplikacji. */
-    suspend fun protect() {
-        val pkg = homedroid() ?: return
-        if (!root.isRoot()) return
+    /**
+     * Wyłącza limit procesów potomnych (Android 12+) i usypianie Homedroida oraz tej aplikacji.
+     *
+     * @return `true`, gdy system potwierdził odczytem, że zabezpieczenia obowiązują.
+     */
+    suspend fun protect(): Boolean {
+        val pkg = homedroid() ?: return false
+        if (!root.isRoot()) return false
         val each = listOf(pkg, own).joinToString("; ") {
             val p = shQuote(it)
-            "dumpsys deviceidle whitelist +$p; cmd appops set $p RUN_ANY_IN_BACKGROUND allow"
+            "dumpsys deviceidle whitelist +$p; cmd appops set $p RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket $p active"
         }
-        root.run("settings put global settings_enable_monitor_phantom_procs false; $each")
+        val check = "echo \"phantom=\$(settings get global settings_enable_monitor_phantom_procs)\"; dumpsys deviceidle whitelist | grep -F ,${shQuote(pkg)},"
+        val out = root.run("settings put global settings_enable_monitor_phantom_procs false; $each; $check").out.map { it.trim() }
+        return "phantom=false" in out && out.any { ",$pkg," in it }
     }
 
     companion object {

@@ -1,6 +1,7 @@
 package app.homeserver.configurator.battery
 
 import app.homeserver.configurator.data.AppSettings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
@@ -30,6 +31,8 @@ class BatteryGuard(
     private val settings: () -> AppSettings,
     private val onPausedTick: suspend () -> Unit,
     private val log: (String, Boolean) -> Unit,
+    /** Sprowadza baterię do progu STOP, gdy podczas pauzy telefon żyje z ładowarki. */
+    private val descend: suspend (reading: BatteryReading, stop: Int, mayStart: Boolean) -> Unit = { _, _, _ -> },
 ) {
     private val lock = Mutex()
     private var state = GuardState()
@@ -47,6 +50,8 @@ class BatteryGuard(
     private var drainingFrom: Int? = null
     private var awaitingCurrent = false
     private var alarm = false
+    /** Codzienna próba nie przywróciła ładowania; gaśnie, gdy prąd znowu popłynie. */
+    private var rehearsalFailed = false
 
     suspend fun tick(): GuardStatus = lock.withLock {
         val cfg = settings()
@@ -60,6 +65,7 @@ class BatteryGuard(
             log("Odczyt baterii nieudany: ${e.javaClass.simpleName}", true)
             BatteryReading(null, null, charging = false, plugged = false)
         }
+        if (rehearsalFailed && flowsIn(reading)) rehearsalFailed = false
         val previous = state.phase
         state = GuardStateMachine.next(state, reading, cfg.guard.normalized(), cfg.manualOverride)
         if (state.phase != previous) {
@@ -78,7 +84,7 @@ class BatteryGuard(
         } else {
             hold(reading, cfg)
         }
-        GuardStatus(true, state, reading, controller.active, paused, problem = problem, notCharging = alarm)
+        GuardStatus(true, state, reading, controller.active, paused, problem = problem, notCharging = alarm || rehearsalFailed)
     }
 
     private suspend fun allow(reading: BatteryReading) {
@@ -155,10 +161,17 @@ class BatteryGuard(
     }
 
     private fun describe(r: BatteryReading) =
-        "${r.percent ?: "?"}%, ${r.currentMa} mA, zasilanie: ${if (r.plugged) "jest" else "brak"}"
+        "${r.percent ?: "?"}%, ${r.inflowMa ?: r.currentMa} mA, zasilanie: ${if (r.plugged) "jest" else "brak"}"
 
     private suspend fun hold(reading: BatteryReading, cfg: AppSettings) {
         resetResumeCheck()
+        if (rehearsalFailed) {
+            // Najpierw ładowanie musi wrócić: niczego nie odcinamy ani nie podtrzymujemy odcięcia.
+            if (controller.hasPendingRestore()) controller.resume(everything = true)
+            paused = false
+            problem = REHEARSAL_PROBLEM
+            return
+        }
         // Część jąder nadal zgłasza CHARGING, choć prąd już nie płynie. Prąd w spoczynku i przy lekkim
         // ładowaniu bywa podobny, dlatego po wstrzymaniu liczy się tylko rosnący poziom.
         val percent = reading.percent ?: 0
@@ -183,6 +196,45 @@ class BatteryGuard(
             problem = null
         }
         if (controller.hasPendingRestore()) onPausedTick()
+        if (paused && controller.active == BackendId.SYSFS) {
+            descend(reading, cfg.guard.normalized().stopPercent, state.phase == GuardPhase.PAUSED_FULL)
+        }
+    }
+
+    private fun flowsIn(r: BatteryReading) = r.inflowMa?.let { it >= CurrentSign.MIN_MA } ?: r.charging
+
+    /**
+     * Próba generalna: na chwilę włącza ładowanie i sprawdza, czy prąd wrócił. Lepiej dowiedzieć się o zaciętym
+     * sterowniku przy 85% niż przy 40%. Pauzę przywraca następny obieg.
+     *
+     * @return `null`, gdy nie było czego sprawdzać.
+     */
+    suspend fun rehearse(): Boolean? = lock.withLock {
+        val before = read()
+        if (!(paused || rehearsalFailed) || !before.plugged || settings().dryRun) return@withLock null
+        paused = !controller.resume(everything = true)
+        var ok = flowReturns()
+        if (!ok && read().plugged) {
+            log("Próba: ładowanie nie wróciło zwykłym poleceniem, wymuszam", true)
+            paused = !controller.resume(everything = true, force = true)
+            ok = flowReturns()
+        }
+        val after = read()
+        if (!ok && !after.plugged) return@withLock null
+        rehearsalFailed = !ok
+        if (ok) log("Próba udana: po pauzie ładowanie wraca (${describe(after)})", false)
+        else log("Próba nieudana: ładowanie nie wróciło (${describe(after)})", true)
+        ok
+    }
+
+    private suspend fun flowReturns(): Boolean {
+        var good = 0
+        repeat(REHEARSAL_SECONDS) {
+            delay(1_000)
+            good = if (flowsIn(read())) good + 1 else 0
+            if (good == 3) return true
+        }
+        return false
     }
 
     /** Ręczny test sprzętu nie może się przeplatać z decyzjami strażnika. */
@@ -194,6 +246,7 @@ class BatteryGuard(
         paused = !ok
         state = GuardState()
         startNeeded = true
+        rehearsalFailed = false
         resetResumeCheck()
         ok
     }
@@ -209,5 +262,7 @@ class BatteryGuard(
         const val DRAIN_PERCENT = 2
         /** Powyżej tego poziomu ładowarka sama kończy pracę. */
         const val FULL_PERCENT = 95
+        const val REHEARSAL_SECONDS = 45
+        const val REHEARSAL_PROBLEM = "Próba ładowania nie powiodła się. Sprawdź ładowarkę i kabel"
     }
 }

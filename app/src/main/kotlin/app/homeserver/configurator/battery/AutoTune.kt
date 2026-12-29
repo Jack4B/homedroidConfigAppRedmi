@@ -3,6 +3,7 @@ package app.homeserver.configurator.battery
 import android.content.Context
 import app.homeserver.configurator.AppContainer
 import app.homeserver.configurator.core.ActionResult
+import app.homeserver.configurator.data.AppSettings
 import app.homeserver.configurator.root.shQuote
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,9 +20,12 @@ class AutoTune(private val context: Context, private val app: AppContainer) {
     suspend fun run(progress: (String) -> Unit = {}): ActionResult {
         if (app.settings.settings.value.dryRun) return ActionResult(true, "[DRY-RUN] Usunięto by konflikty, sprawdzono węzły jądra i włączono strażnika")
         if (!app.root.isRoot()) return ActionResult(false, "Brak roota. Nadaj uprawnienie w Magisku i powtórz")
-        app.settings.update { it.copy(tuneAfterBoot = false) }
+        app.settings.update { it.copy(tuneAfterBoot = false, levelTestedAt = 0, levelTriedAt = 0) }
         needsReboot.value = false
         val lines = mutableListOf<String>()
+
+        progress("Zabezpieczam serwer przed zamykaniem…")
+        lines += protectServer()
 
         progress("Ustawiam uprawnienia do pracy w tle…")
         lines += if (allowBackground()) "✓ Praca w tle bez ograniczeń" else "! Nie udało się zdjąć wszystkich ograniczeń pracy w tle"
@@ -38,14 +42,44 @@ class AutoTune(private val context: Context, private val app: AppContainer) {
         BatteryGuardService.sync(context)
         val cfg = app.settings.settings.value.guard.normalized()
         lines += "✓ Strażnik włączony, progi ${cfg.startPercent}–${cfg.stopPercent}%"
+        if (outcome == Outcome.OK && app.settings.settings.value.levelTestedAt == 0L) {
+            lines += "→ Przy tak pełnej baterii wynik jest niepewny. Gdy spadnie do ${LevelTest.MAX_PERCENT}%, test powtórzy się sam"
+        }
 
         needsReboot.value = outcome == Outcome.NO_POWER || stuck
         if (needsReboot.value) lines += "→ Uruchom telefon ponownie przyciskiem poniżej, test dokończy się sam"
-        val ok = outcome == Outcome.OK && !stuck
+        return ActionResult(outcome == Outcome.OK && !stuck, save(lines))
+    }
+
+    /** Ten sam test przełączników, ale przy niepełnej baterii, gdy pomiar prądu jest jednoznaczny. Uruchamia go strażnik. */
+    suspend fun levelTest() {
+        app.settings.update { it.copy(levelTriedAt = System.currentTimeMillis()) }
+        app.events.info(TAG, "Bateria nie jest już pełna, sprawdzam przełączniki jeszcze raz")
+        val lines = mutableListOf<String>()
+        app.guard.shutdown()
+        app.guard.exclusive { testNodes(lines) {} }
+        save(lines)
+    }
+
+    private fun save(lines: List<String>): String {
         val text = lines.joinToString("\n")
         app.settings.update { it.copy(lastTune = text) }
-        lines.forEach { if (it.startsWith("✓")) app.events.info(TAG, it.drop(2)) else app.events.error(TAG, it.drop(2)) }
-        return ActionResult(ok, text)
+        lines.forEach { if (it.startsWith("!")) app.events.error(TAG, it.drop(2)) else app.events.info(TAG, it.drop(2)) }
+        return text
+    }
+
+    private suspend fun protectServer(): List<String> {
+        app.settings.update { it.copy(watchServer = true) }
+        val server = app.server.probe() ?: return listOf("! Nie widzę Homedroida w tym telefonie, więc nie ma czego pilnować")
+        val safe = app.server.protect()
+        return listOf(
+            if (safe) "✓ Homedroid zabezpieczony przed zamykaniem w tle" else "! System nie przyjął wszystkich zabezpieczeń Homedroida",
+            when {
+                !server.homedroid -> "! Homedroid nie działa, strażnik serwera uruchomi go za kilka minut"
+                server.haPid == null -> "! Home Assistant nie działa. Włącz jego moduł w Homedroidzie"
+                else -> "✓ Homedroid i Home Assistant działają, strażnik serwera włączony"
+            },
+        )
     }
 
     suspend fun rebootAndFinish(): ActionResult {
@@ -124,6 +158,7 @@ class AutoTune(private val context: Context, private val app: AppContainer) {
         tests.forEach { lines += "${if (it.works) "✓" else "!"} ${it.node.path.substringAfterLast('/')}: ${it.detail}" }
         val chosen = app.settings.settings.value.sysfsNode?.takeIf { id -> tests.any { it.works && it.node.id == id } }
         if (chosen != null) {
+            if ((reading.percent ?: 100) <= LevelTest.MAX_PERCENT) app.settings.update { it.copy(levelTestedAt = System.currentTimeMillis()) }
             lines += "✓ Wybrany przełącznik: ${chosen.substringAfterLast('/')} ($CYCLES razy wyłączył i włączył)"
             return Outcome.OK
         }
@@ -143,6 +178,32 @@ class AutoTune(private val context: Context, private val app: AppContainer) {
             return "pm grant $p android.permission.POST_NOTIFICATIONS 2>/dev/null; cmd appops set $p RUN_ANY_IN_BACKGROUND allow && dumpsys deviceidle whitelist +$p"
         }
     }
+}
+
+/** Kiedy strażnik ma sam sprawdzić sprzęt. */
+object LevelTest {
+    /** Powyżej ładowarka zmniejsza prąd i wyniki testu bywają przypadkowe. */
+    const val MAX_PERCENT = 90
+    private const val MIN_PERCENT = 45
+    private const val RETRY_MS = 6 * 3_600_000L
+    private const val REHEARSE_MS = 24 * 3_600_000L
+    private const val REHEARSE_FAILED_MS = 3_600_000L
+
+    private fun ready(status: GuardStatus, s: AppSettings): Boolean {
+        val r = status.reading ?: return false
+        return s.guardEnabled && !s.dryRun && r.plugged && s.manualOverride == ManualOverride.AUTO && status.state.phase != GuardPhase.PAUSED_HOT &&
+            (r.percent ?: 0) in MIN_PERCENT..MAX_PERCENT
+    }
+
+    /** Pełny test: jeszcze się nie udał przy tym poziomie albo wybrany przełącznik został odrzucony. */
+    fun due(status: GuardStatus, s: AppSettings, now: Long): Boolean =
+        ready(status, s) && s.backendMode in setOf(BackendMode.AUTO, BackendMode.SYSFS) &&
+            (s.levelTestedAt == 0L || s.sysfsNode == null) && now - s.levelTriedAt >= RETRY_MS
+
+    /** Codzienna próba: krótkie ładowanie w trakcie pauzy; po nieudanej co godzinę. */
+    fun rehearsalDue(status: GuardStatus, s: AppSettings, now: Long): Boolean =
+        ready(status, s) && status.state.phase == GuardPhase.PAUSED_FULL && (status.paused || status.notCharging) &&
+            now - maxOf(s.rehearsedAt, s.levelTestedAt) >= if (s.rehearsalOk) REHEARSE_MS else REHEARSE_FAILED_MS
 }
 
 /**

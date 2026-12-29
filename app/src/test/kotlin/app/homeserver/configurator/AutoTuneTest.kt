@@ -70,6 +70,17 @@ class AutoTuneTest {
         assertEquals("telefon zostaje z włączonym ładowaniem", "0", phone.nodes[SUSPEND])
         assertTrue(app.rivals.value.isEmpty() && !app.autoTune.needsReboot.value)
         assertEquals(result.message, s.lastTune)
+        assertTrue("70% to już wiarygodny test", s.levelTestedAt > 0 && s.watchServer)
+    }
+
+    @Test fun `level test repeats the check and leaves charging on`() = runTest {
+        val phone = Phone().apply { nodes[SUSPEND] = "0"; publish() }
+        val app = AppContainer(context, MemorySecrets(), phone)
+        app.settings.update { it.copy(guardEnabled = true) }
+        app.autoTune.levelTest()
+        val s = app.settings.settings.value
+        assertTrue(s.lastTune.orEmpty(), s.levelTestedAt > 0 && s.levelTriedAt > 0 && s.sysfsNode == SUSPEND)
+        assertEquals("0", phone.nodes[SUSPEND])
     }
 
     @Test fun `stuck charger asks for a restart and never tests blindly`() = runTest {

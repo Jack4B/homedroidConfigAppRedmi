@@ -92,7 +92,7 @@ class AppContainer(
     val updater = SelfUpdater(context.applicationContext, root, settings, events)
     val homedroid = HomedroidManager(context, scope, root, settings, events)
 
-    val batteryReader = BatteryReader(context)
+    val batteryReader = BatteryReader(context).apply { chargingSign = settings.settings.value.chargingSign }
     val sysfs = SysfsBackend(root, settings, batteryReader::read, ::logGuard)
     val chargeController = ChargeController(
         backends = listOf(sysfs, TasmotaPlugBackend(settings, tasmota), WebhookBackend(secrets)),
@@ -110,7 +110,7 @@ class AppContainer(
         },
         log = ::logGuard,
     )
-    val guard = BatteryGuard(batteryReader::read, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard)
+    val guard = BatteryGuard(batteryReader::read, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard, sysfs::descend)
     val guardStatus = MutableStateFlow(GuardStatus())
     val rivals = MutableStateFlow<Set<Rival>>(emptySet())
 
@@ -118,6 +118,7 @@ class AppContainer(
         val sign = CurrentSign.charging(db.battery().since(0))
         if (sign != 0 && sign != batteryReader.chargingSign) {
             batteryReader.chargingSign = sign
+            settings.update { it.copy(chargingSign = sign) }
             logGuard("Rozpoznano kierunek prądu: podczas ładowania jest ${if (sign > 0) "dodatni" else "ujemny"}", false)
         }
     }

@@ -16,6 +16,7 @@ import app.homeserver.configurator.battery.GuardReport
 import app.homeserver.configurator.battery.GuardState
 import app.homeserver.configurator.battery.GuardStateMachine
 import app.homeserver.configurator.battery.LedgerStore
+import app.homeserver.configurator.battery.LevelTest
 import app.homeserver.configurator.battery.ManualOverride
 import app.homeserver.configurator.battery.CurrentSign
 import app.homeserver.configurator.battery.GuardStatus
@@ -23,6 +24,7 @@ import app.homeserver.configurator.battery.RebootRescue
 import app.homeserver.configurator.battery.Rival
 import app.homeserver.configurator.battery.Rivals
 import app.homeserver.configurator.battery.SysfsBackend
+import app.homeserver.configurator.battery.flowText
 import app.homeserver.configurator.data.AppSettings
 import app.homeserver.configurator.data.BatterySample
 import app.homeserver.configurator.data.ChargeLedger
@@ -132,6 +134,30 @@ class ChargeControllerTest {
     )
     private var settings = AppSettings()
     private val guard = BatteryGuard({ phone.reading }, controller, { settings }, {}, { _, _ -> })
+
+    @Test fun `rehearsal proves that charging returns and the pause comes back`() = runTest {
+        assertEquals("bez pauzy nie ma czego sprawdzać", null, guard.rehearse())
+        assertTrue(guard.tick().paused)
+        assertEquals(true, guard.rehearse())
+        assertTrue(phone.cut.isEmpty())
+        guard.tick().let { assertTrue(it.paused && !it.notCharging) }
+    }
+
+    @Test fun `rehearsal forces a stuck driver and alarms when nothing helps`() = runTest {
+        guard.tick()
+        sysfs.needsForce = true
+        assertEquals(true, guard.rehearse())
+        assertEquals(1, sysfs.forced)
+        guard.tick()
+        sysfs.accepts = false
+        assertEquals(false, guard.rehearse())
+        guard.tick().let { assertTrue(it.notCharging && !it.paused && "Próba" in it.problem.orEmpty()) }
+        // Prąd wrócił: alarm gaśnie, a strażnik znowu pilnuje progu.
+        sysfs.accepts = true
+        sysfs.needsForce = false
+        phone.cut.clear()
+        guard.tick().let { assertTrue(!it.notCharging && it.paused && it.problem == null) }
+    }
 
     @Test fun `auto prefers sysfs`() = runTest {
         assertTrue(controller.pause(BackendMode.AUTO, phone.reading))
@@ -338,8 +364,39 @@ class SysfsTest {
         CurrentSign.correct(lie, -1).let { assertTrue(it.charging && !it.discharging && !it.outflow) }
         assertEquals(lie, CurrentSign.correct(lie, 0))
         assertTrue(CurrentSign.correct(r(120), -1).outflow)
-        assertEquals("bez ładowarki status jest pewny", lie.copy(plugged = false), CurrentSign.correct(lie.copy(plugged = false), -1))
-        assertEquals("szum", r(20), CurrentSign.correct(r(20), -1))
+        assertEquals("bez ładowarki status jest pewny", lie.copy(plugged = false, inflowMa = 372), CurrentSign.correct(lie.copy(plugged = false), -1))
+        assertEquals("szum", r(20).copy(inflowMa = -20), CurrentSign.correct(r(20), -1))
+    }
+
+    @Test fun `screen tells what the current really does`() {
+        // Raport 18:32: status „ładuje”, +300 mA, czyli bateria się rozładowuje.
+        fun text(ma: Int, plugged: Boolean = true) =
+            CurrentSign.correct(BatteryReading(100, 30f, charging = true, plugged = plugged, currentMa = ma), -1).flowText()
+        assertEquals("rozładowuje się mimo ładowarki, ubywa 300 mA", text(300))
+        assertEquals("ładuje się prądem 744 mA", text(-744))
+        assertEquals("na ładowarce, bateria odpoczywa", text(4))
+        assertEquals("pracuje na baterii, ubywa 264 mA", text(264, plugged = false))
+    }
+
+    @Test fun `level test and rehearsal wait for the right moment`() {
+        val day = 86_400_000L
+        val now = 100 * day
+        fun status(percent: Int, plugged: Boolean = true, phase: GuardPhase = GuardPhase.PAUSED_FULL) =
+            GuardStatus(true, GuardState(phase, false), BatteryReading(percent, 25f, charging = false, plugged = plugged), paused = true)
+        val fresh = AppSettings(guardEnabled = true, sysfsNode = "x")
+        assertFalse("za pełna", LevelTest.due(status(91), fresh, now))
+        assertTrue(LevelTest.due(status(90), fresh, now))
+        assertFalse(LevelTest.due(status(90, plugged = false), fresh, now))
+        assertFalse("nie co chwilę", LevelTest.due(status(90), fresh.copy(levelTriedAt = now - 1_000), now))
+        val tested = fresh.copy(levelTestedAt = now - day / 2)
+        assertFalse(LevelTest.due(status(85), tested, now))
+        assertTrue("odrzucony przełącznik", LevelTest.due(status(85), tested.copy(sysfsNode = null), now))
+        assertFalse("test sam był próbą", LevelTest.rehearsalDue(status(85), tested, now))
+        val old = tested.copy(levelTestedAt = now - 9 * day, rehearsedAt = now - day)
+        assertTrue(LevelTest.rehearsalDue(status(85), old, now))
+        assertFalse(LevelTest.rehearsalDue(status(85, phase = GuardPhase.CHARGING), old, now))
+        assertTrue("po nieudanej częściej", LevelTest.rehearsalDue(status(85), old.copy(rehearsedAt = now - day / 24, rehearsalOk = false), now))
+        assertFalse(LevelTest.rehearsalDue(status(85), old.copy(manualOverride = ManualOverride.PAUSE), now))
     }
 
     @Test fun `reboot rescue needs a dying phone on a live charger`() {

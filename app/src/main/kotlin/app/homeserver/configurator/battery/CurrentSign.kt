@@ -3,6 +3,18 @@ package app.homeserver.configurator.battery
 import app.homeserver.configurator.data.BatterySample
 import kotlin.math.abs
 
+/** Co naprawdę dzieje się z baterią, według zmierzonego prądu, a nie statusu systemu. */
+fun BatteryReading.flowText(): String {
+    val flow = inflowMa
+    return when {
+        !plugged -> "pracuje na baterii" + (flow?.let { ", ubywa ${abs(it)} mA" } ?: "")
+        flow == null -> if (charging) "ładuje się" else "na ładowarce, nie ładuje się"
+        flow >= CurrentSign.MIN_MA -> "ładuje się prądem $flow mA"
+        flow <= -CurrentSign.MIN_MA -> "rozładowuje się mimo ładowarki, ubywa ${-flow} mA"
+        else -> "na ładowarce, bateria odpoczywa"
+    }
+}
+
 /**
  * Jądra różnie oznaczają kierunek prądu, a status baterii bywa fałszywy w obie strony (na begonia
  * „ładuje” przy spadającym poziomie i „nie ładuje” przy płynącym prądzie). Rozstrzyga historia:
@@ -31,8 +43,11 @@ object CurrentSign {
         }
     }
 
+    fun inflow(currentMa: Int, sign: Int): Int? = if (sign == 0) null else currentMa * sign
+
     /** Status poprawiony o zmierzony kierunek prądu; bez poznanego znaku zostaje taki, jaki podał system. */
-    fun correct(reading: BatteryReading, sign: Int): BatteryReading {
+    fun correct(raw: BatteryReading, sign: Int): BatteryReading {
+        val reading = raw.copy(inflowMa = inflow(raw.currentMa, sign))
         if (sign == 0 || !reading.plugged || abs(reading.currentMa) < MIN_MA) return reading
         val inflow = (reading.currentMa > 0) == (sign > 0)
         return if (inflow) reading.copy(charging = !reading.full, discharging = false) else reading.copy(outflow = true)

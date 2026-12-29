@@ -173,12 +173,14 @@ class ScreensTest {
                 container.db.battery().insert(BatterySample(now - (1200 - i) * 60_000L, percent, 30f + percent / 10f, 800, phase < 200))
             }
         }
-        container.settings.update { it.copy(dryRun = true) }
+        container.settings.update { it.copy(dryRun = true, guardEnabled = true, chargingSign = -1, levelTestedAt = now, rehearsedAt = now) }
         open(Routes.BATTERY)
         rule.onNodeWithText("Strażnik ładowania").assertIsDisplayed()
         shot("battery")
         rule.waitUntil(5_000) { runCatching { scrollTo("Temperatura") }.isSuccess }
         shot("battery2")
+        scrollTo("Dotknij wykresu")
+        shot("battery-current")
         scrollTo("Sposób odcinania i test")
         rule.onNodeWithText("Sposób odcinania i test", substring = true).performClick()
         scrollTo("Testuj przełącznik kernela")

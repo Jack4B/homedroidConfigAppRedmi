@@ -33,7 +33,7 @@ keytool -genkeypair -v -keystore release.jks -alias homedroid -keyalg RSA -keysi
 
 1. Zainstaluj APK i otwórz aplikację. Gdy Magisk zapyta o uprawnienie, wybierz „Przyznaj”. W KernelSU i APatch włącz aplikację na liście superużytkownika w menedżerze.
 2. **Krok 1:** naciśnij „Zainstaluj Homedroida”, a potem „Wyłącz optymalizację”. W Homedroidzie włącz System → Root i zainstaluj moduły Eclipse Mosquitto oraz Home Assistant. Login i hasło brokera są w Mosquitto → Manage; wpisz je w zakładce Konta.
-3. **Krok 2:** w zakładce Bateria podłącz ładowarkę i naciśnij „Sprawdź i ustaw wszystko”. Aplikacja wyłączy inne programy od ładowania, sprawdzi węzły jądra i włączy strażnika.
+3. **Krok 2:** w zakładce Bateria podłącz ładowarkę i naciśnij „Sprawdź i ustaw wszystko”. Aplikacja zabezpieczy Homedroida przed zamykaniem, wyłączy inne programy od ładowania, sprawdzi węzły jądra i włączy oba strażniki.
 4. **Krok 3:** na ekranie Start naciśnij „Skonfiguruj automatycznie”, wklej login i hasło Mosquitto oraz token Home Assistanta i uruchom konfigurację.
 
 ## Automatyczna konfiguracja
@@ -62,6 +62,14 @@ W trybie Auto strażnik próbuje kolejno węzła jądra, gniazdka Tasmota i webh
 
 Węzeł jądra jest używany dopiero, gdy w teście zatrzymał ładowanie **i** je wznowił. Jeśli później zawiedzie przy wznawianiu, aplikacja go odrzuca. Przycisk „Testuj przełącznik kernela” sprawdza wszystkie od nowa. Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria nadal się nie ładuje albo jej poziom spada mimo statusu „ładuje”, strażnik wymusza ładowanie na wszystkich dostępnych sposobach i ponawia to co minutę. Po 3 minutach bez skutku pokazuje głośne powiadomienie. Gdy bateria spadnie do 20% mimo podłączonej ładowarki i 10 minut ponawiania, uruchamia telefon ponownie (najwyżej raz na 6 godzin; można to wyłączyć). Przyczynę pomaga znaleźć **Bateria → Dziennik → Wyślij raport**; raport nie zawiera haseł ani adresów.
 
+Przy pełnej baterii pomiary bywają przypadkowe, dlatego trzy rzeczy dzieją się same, już po ustawieniu:
+
+- **Schodzenie do progu.** Część przełączników zostawia telefon na zasilaniu z ładowarki i bateria stoi na 100%. Strażnik szuka wtedy drugiego węzła, który przełączy telefon na baterię, i oddaje go po osiągnięciu progu STOP.
+- **Test przy 90%.** Wszystkie przełączniki są sprawdzane drugi raz, gdy prąd jest już jednoznaczny. Pierwszeństwo ma ten, przy którym bateria podczas pauzy odpoczywa.
+- **Codzienna próba.** Raz na dobę, w trakcie pauzy i między 45% a 90%, strażnik na chwilę włącza ładowanie i sprawdza, czy prąd wraca. Gdy nie wraca, wymusza go, a w razie niepowodzenia ostrzega i powtarza próbę co godzinę.
+
+Ekran i raport pokazują prąd ze znakiem: plus ładuje, minus rozładowuje, bez względu na to, jak oznacza go jądro.
+
 Ładowanie wraca przy zatrzymaniu usługi, po restarcie telefonu i po aktualizacji aplikacji. Gdy proces zostanie zabity podczas pauzy na węźle jądra, osobny skrypt roota przywraca ładowanie po około 3 minutach. Dla gniazdka i webhooka takiego skryptu nie ma: tam ładowanie wraca, gdy system ponownie uruchomi usługę.
 
 Moduł **ACC** w Magisku i „Kontrola ładowania” w LineageOS też sterują ładowaniem. Nie używaj ich razem ze strażnikiem: aplikacja je wykrywa i ostrzega w zakładce Bateria.
@@ -84,7 +92,7 @@ Wydanie powstaje samo, gdy na głównej gałęzi pojawi się nowy `versionName` 
 
 ## Co jest sprawdzone, a co nie
 
-Testy automatyczne obejmują wybór i weryfikację APK, logikę strażnika, protokoły urządzeń, generator YAML i otwarcie każdego ekranu. **Aplikacja nie była uruchomiona na telefonie `begonia` ani na prawdziwych kontach.** Szczególnej uwagi wymagają:
+Testy automatyczne obejmują wybór i weryfikację APK, logikę strażnika, protokoły urządzeń, generator YAML i otwarcie każdego ekranu. Strażnik baterii działa na jednym telefonie `begonia`; schodzenie do progu, test przy 90% i codzienna próba są na razie sprawdzone tylko testami automatycznymi. Szczególnej uwagi wymagają:
 
 - **Węzły jądra.** Lista pochodzi z różnych urządzeń MediaTek i Qualcomm. Nie wiadomo, który działa na Twoim jądrze; po to jest test w aplikacji. Jeśli żaden nie zadziała, użyj gniazdka Tasmota.
 - **Xiaomi.** Logowanie odbywa się na stronie Xiaomi, ale lista urządzeń i tokeny pochodzą z nieoficjalnego API Mi Home. Xiaomi może je zmienić bez zapowiedzi.

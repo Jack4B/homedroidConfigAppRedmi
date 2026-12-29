@@ -2,6 +2,7 @@ package app.homeserver.configurator
 
 import androidx.test.core.app.ApplicationProvider
 import app.homeserver.configurator.battery.BatteryReading
+import app.homeserver.configurator.battery.CurrentSign
 import app.homeserver.configurator.battery.SysfsBackend
 import app.homeserver.configurator.data.SettingsStore
 import app.homeserver.configurator.root.RootExecutor
@@ -17,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 private const val CMD = "/proc/mtk_battery_cmd/current_cmd"
+private const val PATH = "/proc/mtk_battery_cmd/en_power_path"
 private const val SUSPEND = "/sys/class/power_supply/battery/input_suspend"
 
 @RunWith(RobolectricTestRunner::class)
@@ -88,6 +90,66 @@ class SysfsBackendTest {
         assertTrue(tests[1].detail, "przy tak pełnej" in tests[1].detail)
         assertTrue(settings.settings.value.badNodes.isEmpty())
         assertEquals(SUSPEND, settings.settings.value.sysfsNode)
+    }
+
+    /** Begonia: `current_cmd` zostawia telefon na ładowarce, `en_power_path` przełącza go na baterię. */
+    private inner class Begonia(var percent: Int = 100) : RootExecutor {
+        val nodes = mutableMapOf(CMD to "0 0", PATH to "1")
+        var plugged = true
+        private val write = Regex("""echo ['"]([^'"]*)['"] > (\S+)""")
+        val deadMan = mutableListOf<String>()
+        override suspend fun isRoot() = true
+        override suspend fun run(command: String, timeoutSeconds: Long): ShellResult {
+            if (command.startsWith("[ -e")) return ShellResult(true, nodes.keys.toList(), emptyList())
+            if ("nohup" in command) deadMan += command
+            else write.findAll(command).forEach { nodes[it.groupValues[2].trimEnd(';')] = it.groupValues[1] }
+            return ShellResult(true, emptyList(), emptyList())
+        }
+        fun read(): BatteryReading {
+            val ma = if (!plugged || nodes[PATH] == "0") 200 else if (nodes[CMD] != "0 0") 2 else -900
+            return CurrentSign.correct(BatteryReading(percent, 28f, charging = true, plugged = plugged, currentMa = ma), -1)
+        }
+    }
+
+    @Test fun `resting battery is brought down to the threshold and then rests again`() = runTest {
+        val phone = Begonia()
+        settings.update { it.copy(sysfsNode = CMD) }
+        val sysfs = SysfsBackend(phone, settings, phone::read, { _, _ -> })
+        sysfs.setCharging(false)
+        repeat(SysfsBackend.REST_TICKS - 1) { sysfs.descend(phone.read(), 85, true) }
+        assertEquals("minutę czekamy na samoczynny spadek", "1", phone.nodes[PATH])
+        sysfs.descend(phone.read(), 85, true)
+        assertEquals("0", phone.nodes[PATH])
+        assertTrue("skrypt awaryjny zna oba węzły", PATH in phone.deadMan.last() && CMD in phone.deadMan.last())
+        phone.percent = 86
+        sysfs.descend(phone.read(), 85, true)
+        assertEquals("0", phone.nodes[PATH])
+        phone.percent = 85
+        sysfs.descend(phone.read(), 85, true)
+        assertEquals("1", phone.nodes[PATH])
+        assertEquals("pauza trwa", "0 1", phone.nodes[CMD])
+        repeat(8) { sysfs.descend(phone.read(), 85, true) }
+        assertEquals("na progu już nie schodzi", "1", phone.nodes[PATH])
+    }
+
+    @Test fun `resuming during the descent restores both nodes`() = runTest {
+        val phone = Begonia()
+        settings.update { it.copy(sysfsNode = CMD) }
+        val sysfs = SysfsBackend(phone, settings, phone::read, { _, _ -> })
+        sysfs.setCharging(false)
+        repeat(SysfsBackend.REST_TICKS) { sysfs.descend(phone.read(), 85, true) }
+        assertEquals("0", phone.nodes[PATH])
+        assertTrue(sysfs.setCharging(true))
+        assertEquals(mapOf(CMD to "0 0", PATH to "1"), phone.nodes.toMap())
+        assertTrue(settings.ledger.touchedNodes.isEmpty())
+    }
+
+    @Test fun `switch that lets the battery rest wins`() = runTest {
+        val phone = Begonia(percent = 88)
+        val tests = SysfsBackend(phone, settings, phone::read, { _, _ -> }).probe(leavePaused = false, all = true, cycles = 2)
+        assertEquals(listOf(CMD to true, PATH to false), tests.map { it.node.path to it.rests })
+        assertTrue(tests.all { it.works })
+        assertEquals(CMD, settings.settings.value.sysfsNode)
     }
 
     @Test fun `pause survives a power cut that resets the node`() = runTest {

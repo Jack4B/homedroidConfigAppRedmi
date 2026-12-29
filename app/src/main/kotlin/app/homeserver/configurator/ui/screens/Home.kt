@@ -29,6 +29,7 @@ import app.homeserver.configurator.AppContainer
 import app.homeserver.configurator.battery.BatteryReading
 import app.homeserver.configurator.battery.GuardStatus
 import app.homeserver.configurator.battery.ManualOverride
+import app.homeserver.configurator.battery.flowText
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.homedroid.HomedroidState
 import app.homeserver.configurator.ui.ActionStatus
@@ -292,9 +293,8 @@ fun BatterySummary(reading: BatteryReading?, guard: GuardStatus) {
     if (reading?.percent == null) {
         Note("Czekam na odczyt baterii.")
     } else {
-        val state = if (reading.charging) "ładuje się" else if (reading.plugged) "podłączony, nie ładuje się" else "pracuje na baterii"
-        Text("Telefon $state")
-        Note("${reading.temperature ?: "–"}°C, ${reading.voltageMv} mV, ${reading.currentMa} mA")
+        Text("Telefon: ${reading.flowText()}")
+        Note("${reading.temperature ?: "–"}°C, ${reading.voltageMv} mV")
     }
     StatusRow(
         "Battery Guard",

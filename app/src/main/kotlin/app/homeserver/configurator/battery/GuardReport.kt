@@ -41,10 +41,13 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine()
             appendLine("== OSTATNIE USTAWIANIE")
             appendLine(s.lastTune ?: "jeszcze nie uruchomiono")
+            appendLine("Test przy niepełnej baterii: ${if (s.levelTestedAt == 0L) "czeka na ${LevelTest.MAX_PERCENT}%" else "zaliczony ${time.format(Date(s.levelTestedAt))}"}")
+            appendLine("Codzienna próba: ${if (s.rehearsedAt == 0L) "jeszcze nie było" else "${if (s.rehearsalOk) "udana" else "NIEUDANA"} ${time.format(Date(s.rehearsedAt))}"}")
             appendLine()
             appendLine("== BATERIA TERAZ")
             val r = app.batteryReader.read()
-            appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, ładuje się: ${yes(r.charging)}, zasilanie: ${yes(r.plugged)}, praca na baterii: ${yes(r.discharging)}, pełna: ${yes(r.full)}")
+            appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, zasilanie: ${yes(r.plugged)}")
+            appendLine("Naprawdę: ${r.flowText()}. System twierdzi, że ładuje się: ${yes(r.charging)}, praca na baterii: ${yes(r.discharging)}, pełna: ${yes(r.full)}")
             appendLine("Prąd podczas ładowania: ${when (app.batteryReader.chargingSign) { 1 -> "dodatni"; -1 -> "ujemny"; else -> "jeszcze nierozpoznany" }}, odpływ mimo ładowarki: ${yes(r.outflow)}")
             appendLine()
             appendLine("== JĄDRO")
@@ -66,9 +69,10 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("== POZIOM BATERII (ostatnie 48 godz.)")
             val samples = condense(app.db.battery().since(now - 48 * 3_600_000L))
             if (samples.isEmpty()) appendLine("brak zapisów")
+            if (app.batteryReader.chargingSign != 0) appendLine("(plus ładuje, minus rozładowuje)")
             samples.takeLast(150).forEach { (sample, gap) ->
                 if (gap) appendLine("   --- przerwa w zapisach ---")
-                appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%  ${sample.temperature}°C  ${sample.currentMa} mA  ${if (sample.charging) "ładuje" else "nie ładuje"}")
+                appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%  ${sample.temperature}°C  ${flow(sample)}  system: ${if (sample.charging) "ładuje" else "nie ładuje"}")
             }
             appendLine()
             appendLine("== DZIENNIK")
@@ -78,6 +82,9 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
         }
         return Redactor.clean(text)
     }
+
+    private fun flow(sample: BatterySample) =
+        CurrentSign.inflow(sample.currentMa, app.batteryReader.chargingSign).let { if (it != null && it > 0) "+$it mA" else "${it ?: sample.currentMa} mA" }
 
     private fun yes(value: Boolean) = if (value) "tak" else "nie"
 

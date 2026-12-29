@@ -118,6 +118,7 @@ class BatteryGuardService : LifecycleService() {
                 // Przed pierwszą decyzją i potem co godzinę, bo historia przyrasta.
                 if (tick++ % LEARN_TICKS == 0) learnSign()
                 runTick()
+                maintain()
                 WatchdogReceiver.schedule(this@BatteryGuardService)
                 delay(TICK_MS)
             }
@@ -161,6 +162,26 @@ class BatteryGuardService : LifecycleService() {
         } catch (e: Exception) {
             app.events.error("Battery Guard", "Błąd obiegu: ${e.message ?: e.javaClass.simpleName}; włączam ładowanie")
             // Wyjątek stąd zakończyłby pętlę strażnika; nieudane przywrócenie ponowi następny obieg.
+            runCatching { app.guard.shutdown() }
+        }
+    }
+
+    /** Rzadkie sprawdziany sprzętu, uruchamiane bez udziału użytkownika. */
+    private suspend fun maintain() {
+        val status = app.guardStatus.value
+        val s = app.settings.settings.value
+        val now = System.currentTimeMillis()
+        try {
+            if (LevelTest.due(status, s, now)) {
+                if (app.root.isRoot()) app.autoTune.levelTest()
+            } else if (LevelTest.rehearsalDue(status, s, now)) {
+                val ok = app.guard.rehearse() ?: return
+                app.settings.update { it.copy(rehearsedAt = now, rehearsalOk = ok) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            app.events.error("Battery Guard", "Sprawdzian ładowania: ${e.message ?: e.javaClass.simpleName}; włączam ładowanie")
             runCatching { app.guard.shutdown() }
         }
     }
