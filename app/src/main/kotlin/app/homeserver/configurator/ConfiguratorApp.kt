@@ -6,6 +6,8 @@ import android.os.SystemClock
 import androidx.room.Room
 import app.homeserver.configurator.battery.AutoTune
 import app.homeserver.configurator.battery.BatteryGuard
+import app.homeserver.configurator.battery.BatteryReading
+import app.homeserver.configurator.battery.LevelEstimator
 import app.homeserver.configurator.battery.BatteryReader
 import app.homeserver.configurator.battery.ChargeController
 import app.homeserver.configurator.battery.ChargeVerdict
@@ -111,7 +113,18 @@ class AppContainer(
         },
         log = ::logGuard,
     )
-    val guard = BatteryGuard(batteryReader::read, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard, sysfs::descend)
+    val level = LevelEstimator(settings.settings.value.realLevel) { v -> settings.update { it.copy(realLevel = v) } }
+
+    /** Odczyt do pokazania i do decyzji strażnika; po drodze uczy [level]. */
+    fun readBattery(): BatteryReading =
+        batteryReader.read().also { level.update(it, settings.settings.value.peakMv, SystemClock.elapsedRealtime()) }
+
+    init {
+        // Zanim strażnik po starcie na chwilę włączy ładowanie, które zafałszuje napięcie.
+        readBattery()
+    }
+
+    val guard = BatteryGuard(::readBattery, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard, sysfs::descend)
     val guardStatus = MutableStateFlow(GuardStatus())
     val rivals = MutableStateFlow<Set<Rival>>(emptySet())
 

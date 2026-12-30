@@ -45,10 +45,10 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("Codzienna próba: ${if (s.rehearsedAt == 0L) "jeszcze nie było" else "${if (s.rehearsalOk) "udana" else "NIEUDANA"} ${time.format(Date(s.rehearsedAt))}"}")
             appendLine()
             appendLine("== BATERIA TERAZ")
-            val r = app.batteryReader.read()
+            val r = app.readBattery()
             appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, zasilanie: ${yes(r.plugged)}")
             appendLine("Naprawdę: ${r.flowText()}. System twierdzi, że ładuje się: ${yes(r.charging)}, praca na baterii: ${yes(r.discharging)}, pełna: ${yes(r.full)}")
-            appendLine("Napięcie bez obciążenia: ${r.restMv} mV, najwyższe widziane: ${s.peakMv} mV, procenty zawyżone: ${yes(VoltageCheck.realPercent(r, s.peakMv) != null)}, poziom: ${VoltageCheck.levelText(r, s.peakMv)}")
+            appendLine("Napięcie bez obciążenia: ${r.restMv} mV, najwyższe widziane: ${s.peakMv} mV, wskaźnik zacięty: ${yes(app.level.current != null)}, poziom: ${LevelEstimator.text(r, app.level.shown.value)} (dokładniej ${app.level.current ?: r.percent}, z samego napięcia teraz ${VoltageCheck.percentAt(r.restMv, s.peakMv) ?: "?"})")
             appendLine("Prąd podczas ładowania: ${when (app.batteryReader.chargingSign) { 1 -> "dodatni"; -1 -> "ujemny"; else -> "jeszcze nierozpoznany" }}, odpływ mimo ładowarki: ${yes(r.outflow)}")
             appendLine()
             appendLine("== JĄDRO")
@@ -73,7 +73,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             if (app.batteryReader.chargingSign != 0) appendLine("(plus ładuje, minus rozładowuje)")
             samples.takeLast(150).forEach { (sample, gap) ->
                 if (gap) appendLine("   --- przerwa w zapisach ---")
-                appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%${sample.realPercent?.let { " (z napięcia ok. ${VoltageCheck.rounded(it)}%)" } ?: ""}  ${sample.temperature}°C  ${flow(sample)}  system: ${if (sample.charging) "ładuje" else "nie ładuje"}")
+                appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%${sample.realPercent?.let { " (z napięcia ok. $it%)" } ?: ""}  ${sample.temperature}°C  ${flow(sample)}  system: ${if (sample.charging) "ładuje" else "nie ładuje"}")
             }
             appendLine()
             appendLine("== DZIENNIK")

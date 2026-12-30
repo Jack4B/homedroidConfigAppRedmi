@@ -29,7 +29,7 @@ import app.homeserver.configurator.AppContainer
 import app.homeserver.configurator.battery.BatteryReading
 import app.homeserver.configurator.battery.GuardStatus
 import app.homeserver.configurator.battery.ManualOverride
-import app.homeserver.configurator.battery.VoltageCheck
+import app.homeserver.configurator.battery.LevelEstimator
 import app.homeserver.configurator.battery.flowText
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.homedroid.HomedroidState
@@ -77,9 +77,10 @@ class HomeViewModel(app: AppContainer) : BaseViewModel(app) {
         }
     }.flowOn(Dispatchers.IO).state(Services())
 
+    val level = app.level.shown
     val battery = flow<BatteryReading?> {
         while (true) {
-            emit(app.batteryReader.read())
+            emit(app.readBattery())
             delay(3_000)
         }
     }.flowOn(Dispatchers.IO).state(null)
@@ -220,6 +221,7 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
     val services by vm.services.collectAsStateWithLifecycle()
     val root by vm.root.collectAsStateWithLifecycle()
     val battery by vm.battery.collectAsStateWithLifecycle()
+    val level by vm.level.collectAsStateWithLifecycle()
     val guard by vm.guard.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
@@ -245,7 +247,7 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
         }
         item {
             Section("Bateria telefonu") {
-                BatterySummary(battery, guard, settings.peakMv)
+                BatterySummary(battery, guard, level)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (guard.running) {
                         val allowed = guard.state.phase.allowsCharging
@@ -289,12 +291,12 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
 }
 
 @Composable
-fun BatterySummary(reading: BatteryReading?, guard: GuardStatus, peakMv: Int) {
-    Text(VoltageCheck.levelText(reading, peakMv), style = MaterialTheme.typography.displaySmall)
+fun BatterySummary(reading: BatteryReading?, guard: GuardStatus, level: Int?) {
+    Text(LevelEstimator.text(reading, level), style = MaterialTheme.typography.displaySmall)
     if (reading?.percent == null) {
         Note("Czekam na odczyt baterii.")
     } else {
-        if (VoltageCheck.realPercent(reading, peakMv) != null) Text("Oszacowane z napięcia. Telefon pokazuje ${reading.percent}%.")
+        if (level != null) Text("Oszacowane z napięcia. Telefon pokazuje ${reading.percent}%.")
         Text("Telefon: ${reading.flowText()}")
         Note("${reading.temperature ?: "–"}°C, ${reading.voltageMv} mV")
     }

@@ -33,7 +33,6 @@ import app.homeserver.configurator.battery.GuardConfig
 import app.homeserver.configurator.battery.LevelTest
 import app.homeserver.configurator.battery.ManualOverride
 import app.homeserver.configurator.battery.RebootRescue
-import app.homeserver.configurator.battery.VoltageCheck
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.data.BatterySample
 import app.homeserver.configurator.ui.ActionStatus
@@ -72,9 +71,10 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
     val events = app.db.events().observe().state(emptyList())
     val hours = MutableStateFlow(24)
 
+    val level = app.level.shown
     val battery = flow {
         while (true) {
-            emit(app.batteryReader.read())
+            emit(app.readBattery())
             kotlinx.coroutines.delay(3_000)
         }
     }.flowOn(Dispatchers.IO).state(null)
@@ -147,6 +147,7 @@ fun BatteryScreen(vm: BatteryViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val guard by vm.guard.collectAsStateWithLifecycle()
     val battery by vm.battery.collectAsStateWithLifecycle()
+    val level by vm.level.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
     val hours by vm.hours.collectAsStateWithLifecycle()
     val events by vm.events.collectAsStateWithLifecycle()
@@ -170,8 +171,8 @@ fun BatteryScreen(vm: BatteryViewModel) {
                 ) { on ->
                     if (on && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setEnabled(context, on)
                 }
-                BatterySummary(battery, guard, settings.peakMv)
-                if (battery?.let { VoltageCheck.realPercent(it, settings.peakMv) } != null) {
+                BatterySummary(battery, guard, level)
+                if (level != null) {
                     Note("Wskaźnik baterii w telefonie się zaciął. Strażnik pilnuje jej także według napięcia i poniżej 3,75 V (około 20%) włączy ładowanie. Nic nie musisz robić.")
                 } else if (guard.restingAbove(settings.guard.normalized().stopPercent)) {
                     Note(

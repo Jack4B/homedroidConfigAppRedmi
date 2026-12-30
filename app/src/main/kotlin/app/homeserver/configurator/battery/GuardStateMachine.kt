@@ -79,34 +79,19 @@ object VoltageCheck {
     fun percentTooHigh(reading: BatteryReading, peakMv: Int): Boolean =
         peakMv >= HIGH_CELL_MV && (reading.percent ?: 0) >= 95 && reading.restMv in 1..(peakMv - 130)
 
-    /** Napięcie spoczynkowe → poziom dla ogniw ładowanych powyżej 4,4 V. Przybliżenie, stąd zaokrąglanie w [levelText]. */
+    /** Napięcie spoczynkowe → poziom dla ogniw ładowanych powyżej 4,4 V; przybliżenie, które wygładza [LevelEstimator]. */
     private val CURVE = listOf(
         3_400 to 0, 3_680 to 10, 3_740 to 20, 3_780 to 30, 3_830 to 40, 3_900 to 50,
         4_000 to 60, 4_100 to 70, 4_200 to 80, 4_300 to 90, 4_400 to 100,
     )
-    /** Mniejsza różnica może wynikać z obciążenia albo temperatury, a nie z zaciętego licznika. */
-    private const val CLEAR_GAP = 20
 
-    private fun fromCurve(mv: Int): Int {
-        if (mv <= CURVE.first().first) return 0
-        val (low, high) = CURVE.zipWithNext().firstOrNull { (_, b) -> mv <= b.first } ?: return 100
-        return low.second + (mv - low.first) * (high.second - low.second) / (high.first - low.first)
+    /** `null`, gdy nie ma pomiaru albo ogniwo jest innego typu. */
+    fun percentAt(restMv: Int, peakMv: Int): Int? {
+        if (peakMv < HIGH_CELL_MV || restMv <= 0) return null
+        if (restMv <= CURVE.first().first) return 0
+        val (low, high) = CURVE.zipWithNext().firstOrNull { (_, b) -> restMv <= b.first } ?: return 100
+        return low.second + (restMv - low.first) * (high.second - low.second) / (high.first - low.first)
     }
-
-    /** Poziom oszacowany z napięcia; `null`, dopóki procentom telefonu można wierzyć. */
-    fun realPercent(reading: BatteryReading, peakMv: Int): Int? {
-        val shown = reading.percent ?: return null
-        if (peakMv < HIGH_CELL_MV || reading.restMv <= 0) return null
-        val estimate = fromCurve(reading.restMv)
-        return estimate.takeIf { it < shown && (percentTooHigh(reading, peakMv) || shown - it >= CLEAR_GAP) }
-    }
-
-    /** Poziom do pokazania człowiekowi, np. „ok. 85%”. */
-    fun levelText(reading: BatteryReading?, peakMv: Int): String =
-        reading?.let { realPercent(it, peakMv) }?.let { "ok. ${rounded(it)}%" } ?: "${reading?.percent ?: "–"}%"
-
-    /** Dokładniejsza liczba udawałaby precyzję, której napięcie nie daje. */
-    fun rounded(percent: Int): Int = (percent + 2) / 5 * 5
 }
 
 /**

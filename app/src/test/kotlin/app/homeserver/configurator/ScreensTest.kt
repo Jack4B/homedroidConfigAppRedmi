@@ -212,7 +212,7 @@ class ScreensTest {
         rule.onNodeWithText("z napięcia)", substring = true).assertExists()
         shot("battery-frozen2")
         val report = runBlocking { container.guardReport.build() }
-        assertTrue(report, "poziom: ok. 85%" in report && "99% (z napięcia ok. 85%)" in report)
+        assertTrue(report, "poziom: ok. 85%" in report && "99% (z napięcia ok. 83%)" in report)
     }
 
     @Test fun `result appears only in the section that was used`() {

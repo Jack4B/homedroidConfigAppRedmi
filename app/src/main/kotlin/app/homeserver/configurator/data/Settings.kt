@@ -47,6 +47,8 @@ data class AppSettings(
     val chargingSign: Int = 0,
     /** Najwyższe napięcie baterii widziane podczas ładowania; mówi, z jakim ogniwem mamy do czynienia. */
     val peakMv: Int = 0,
+    /** Oszacowany poziom baterii; `null`, gdy wskaźnik telefonu działa. Zapamiętany, żeby przetrwał restart. */
+    val realLevel: Int? = null,
     /** Kiedy przełączniki przeszły test przy niepełnej baterii; 0, gdy jeszcze nie. */
     val levelTestedAt: Long = 0,
     val levelTriedAt: Long = 0,
