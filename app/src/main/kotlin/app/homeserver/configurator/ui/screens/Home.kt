@@ -296,7 +296,7 @@ fun BatterySummary(reading: BatteryReading?, guard: GuardStatus, level: Int?) {
     if (reading?.percent == null) {
         Note("Czekam na odczyt baterii.")
     } else {
-        if (level != null) Text("Oszacowane z napięcia. Telefon pokazuje ${reading.percent}%.")
+        if (level != null) Text("Zmierzone z baterii. Wskaźnik telefonu pokazuje błędnie ${reading.percent}%.")
         Text("Telefon: ${reading.flowText()}")
         Note("${reading.temperature ?: "–"}°C, ${reading.voltageMv} mV")
     }

@@ -45,6 +45,8 @@ data class AppSettings(
     val haVersion: String? = null,
     /** Znak prądu podczas ładowania. Zapamiętany, bo bateria trzymana na jednym poziomie niczego więcej nie zdradza. */
     val chargingSign: Int = 0,
+    /** Telefon podaje prąd w mikroamperach. */
+    val currentInMicro: Boolean = false,
     /** Najwyższe napięcie baterii widziane podczas ładowania; mówi, z jakim ogniwem mamy do czynienia. */
     val peakMv: Int = 0,
     /** Oszacowany poziom baterii; `null`, gdy wskaźnik telefonu działa. Zapamiętany, żeby przetrwał restart. */

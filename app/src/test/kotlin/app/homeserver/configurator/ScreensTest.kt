@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
+import app.homeserver.configurator.battery.BatteryReading
 import app.homeserver.configurator.data.BatterySample
 import app.homeserver.configurator.data.SecretStore
 import app.homeserver.configurator.integrations.Account
@@ -203,16 +204,17 @@ class ScreensTest {
             .putExtra(BatteryManager.EXTRA_PLUGGED, 1).putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
         @Suppress("DEPRECATION") ApplicationProvider.getApplicationContext<TestApp>().sendStickyBroadcast(intent)
         container.settings.update { it.copy(dryRun = true, guardEnabled = true, chargingSign = -1, peakMv = 4_471, levelTestedAt = now, rehearsedAt = now) }
+        container.level.update(BatteryReading(99, 27f, charging = false, plugged = true, voltageMv = 4_233, inflowMa = 0, cellMv = 4_233), 4_471, 1)
         open(Routes.BATTERY)
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("ok. 85%")).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Telefon pokazuje 99%", substring = true).assertIsDisplayed()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("ok. 83%")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("pokazuje błędnie 99%", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Wskaźnik baterii w telefonie się zaciął", substring = true).assertIsDisplayed()
         shot("battery-frozen")
         rule.waitUntil(5_000) { runCatching { scrollTo("Temperatura") }.isSuccess }
-        rule.onNodeWithText("z napięcia)", substring = true).assertExists()
+        rule.onNodeWithText("zmierzony)", substring = true).assertExists()
         shot("battery-frozen2")
         val report = runBlocking { container.guardReport.build() }
-        assertTrue(report, "poziom: ok. 85%" in report && "99% (z napięcia ok. 83%)" in report)
+        assertTrue(report, "poziom: ok. 83%" in report && "99% (naprawdę ok. 83%)" in report)
     }
 
     @Test fun `result appears only in the section that was used`() {

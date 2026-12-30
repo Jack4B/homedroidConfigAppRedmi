@@ -45,10 +45,12 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("Codzienna próba: ${if (s.rehearsedAt == 0L) "jeszcze nie było" else "${if (s.rehearsalOk) "udana" else "NIEUDANA"} ${time.format(Date(s.rehearsedAt))}"}")
             appendLine()
             appendLine("== BATERIA TERAZ")
+            app.probeCell()
             val r = app.readBattery()
             appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, zasilanie: ${yes(r.plugged)}")
             appendLine("Naprawdę: ${r.flowText()}. System twierdzi, że ładuje się: ${yes(r.charging)}, praca na baterii: ${yes(r.discharging)}, pełna: ${yes(r.full)}")
-            appendLine("Napięcie bez obciążenia: ${r.restMv} mV, najwyższe widziane: ${s.peakMv} mV, wskaźnik zacięty: ${yes(app.level.current != null)}, poziom: ${LevelEstimator.text(r, app.level.shown.value)} (dokładniej ${app.level.current ?: r.percent}, z samego napięcia teraz ${VoltageCheck.percentAt(r.restMv, s.peakMv) ?: "?"})")
+            appendLine("Napięcie bez obciążenia: ${r.restMv} mV, najwyższe widziane: ${s.peakMv} mV, pomiar na żywo: ${yes(r.cellMv != null)}")
+            appendLine("Wskaźnik zacięty: ${yes(app.level.shown.value != null)}, poziom: ${LevelEstimator.text(r, app.level.shown.value)}, z samego napięcia teraz ${VoltageCheck.percentAt(r.restMv, s.peakMv) ?: "?"}%")
             appendLine("Prąd podczas ładowania: ${when (app.batteryReader.chargingSign) { 1 -> "dodatni"; -1 -> "ujemny"; else -> "jeszcze nierozpoznany" }}, odpływ mimo ładowarki: ${yes(r.outflow)}")
             appendLine()
             appendLine("== JĄDRO")
@@ -67,13 +69,17 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("== INNE PROGRAMY OD ŁADOWANIA")
             if (rooted) appendLine(app.root.run(Rivals.SCRIPT).out.joinToString("\n").ifBlank { "nie znaleziono" })
             appendLine()
+            val history = app.db.battery().since(now - 48 * 3_600_000L)
+            appendLine("== OSTATNIE 3 GODZINY (średnio co 10 minut)")
+            averages(history.filter { it.timestamp >= now - 3 * 3_600_000L }).forEach { appendLine("${time.format(Date(it.timestamp))}  ${it.level}%  ${flow(it)}  ${it.temperature}°C") }
+            appendLine()
             appendLine("== POZIOM BATERII (ostatnie 48 godz.)")
-            val samples = condense(app.db.battery().since(now - 48 * 3_600_000L))
+            val samples = condense(history)
             if (samples.isEmpty()) appendLine("brak zapisów")
             if (app.batteryReader.chargingSign != 0) appendLine("(plus ładuje, minus rozładowuje)")
             samples.takeLast(150).forEach { (sample, gap) ->
                 if (gap) appendLine("   --- przerwa w zapisach ---")
-                appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%${sample.realPercent?.let { " (z napięcia ok. $it%)" } ?: ""}  ${sample.temperature}°C  ${flow(sample)}  system: ${if (sample.charging) "ładuje" else "nie ładuje"}")
+                appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%${sample.realPercent?.let { " (naprawdę ok. $it%)" } ?: ""}  ${sample.temperature}°C  ${flow(sample)}  system: ${if (sample.charging) "ładuje" else "nie ładuje"}")
             }
             appendLine()
             appendLine("== DZIENNIK")
@@ -105,6 +111,12 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             "; echo \"Licznik baterii: \$(getprop | grep -i fuelgauge | tr '\\n' ' ') proces: \$(pgrep -f fuelgauged | tr '\\n' ' ')\"" +
             "; echo \"Moduły Magiska: \$(ls /data/adb/modules 2>/dev/null | tr '\\n' ' ')\"" +
             "; echo \"Powód startu: \$(getprop ro.boot.bootreason) / \$(getprop sys.boot.reason)\"; true"
+
+        /** Prąd uśredniony, bo pojedynczy zapis bywa przypadkowy; poziom z końca każdego odcinka. */
+        fun averages(samples: List<BatterySample>, stepMs: Long = 10 * 60_000L): List<BatterySample> =
+            samples.groupBy { it.timestamp / stepMs }.values.map { part ->
+                part.last().copy(currentMa = part.map { it.currentMa }.average().toInt())
+            }
 
         /** Zostawia zmiany o co najmniej 2 punkty, zmiany stanu ładowania i brzegi przerw w zapisach. */
         fun condense(samples: List<BatterySample>): List<Pair<BatterySample, Boolean>> {

@@ -173,7 +173,7 @@ fun BatteryScreen(vm: BatteryViewModel) {
                 }
                 BatterySummary(battery, guard, level)
                 if (level != null) {
-                    Note("Wskaźnik baterii w telefonie się zaciął. Strażnik pilnuje jej także według napięcia i poniżej 3,75 V (około 20%) włączy ładowanie. Nic nie musisz robić.")
+                    Note("Wskaźnik baterii w telefonie się zaciął. Strażnik mierzy ją sam i przy niskim napięciu (około 20%) zawsze włączy ładowanie.")
                 } else if (guard.restingAbove(settings.guard.normalized().stopPercent)) {
                     Note(
                         "Telefon bierze prąd z ładowarki, a bateria odpoczywa powyżej progu. Strażnik spróbuje sam ją obniżyć do ${settings.guard.normalized().stopPercent}%. " +
@@ -228,7 +228,7 @@ fun BatteryScreen(vm: BatteryViewModel) {
                     Note("Wykres pojawi się po pierwszej minucie pracy strażnika.")
                 } else {
                     HistoryChart(
-                        if (h.samples.any { it.realPercent != null }) "Poziom baterii (gdy wskaźnik się zaciął: z napięcia)" else "Poziom baterii", "%",
+                        if (h.samples.any { it.realPercent != null }) "Poziom baterii (gdy wskaźnik się zaciął: zmierzony)" else "Poziom baterii", "%",
                         h.samples.map { ChartPoint(it.timestamp, it.level.toFloat()) }, 0f..100f, h.window,
                         Palette.percent,
                         listOf(Threshold(settings.guard.stopPercent.toFloat(), "STOP"), Threshold(settings.guard.startPercent.toFloat(), "START")),

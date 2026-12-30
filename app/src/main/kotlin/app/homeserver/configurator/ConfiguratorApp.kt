@@ -7,6 +7,8 @@ import androidx.room.Room
 import app.homeserver.configurator.battery.AutoTune
 import app.homeserver.configurator.battery.BatteryGuard
 import app.homeserver.configurator.battery.BatteryReading
+import app.homeserver.configurator.battery.Cell
+import app.homeserver.configurator.battery.CellProbe
 import app.homeserver.configurator.battery.LevelEstimator
 import app.homeserver.configurator.battery.BatteryReader
 import app.homeserver.configurator.battery.ChargeController
@@ -95,7 +97,10 @@ class AppContainer(
     val updater = SelfUpdater(context.applicationContext, root, settings, events)
     val homedroid = HomedroidManager(context, scope, root, settings, events)
 
-    val batteryReader = BatteryReader(context).apply { chargingSign = settings.settings.value.chargingSign }
+    val batteryReader = BatteryReader(context).apply {
+        chargingSign = settings.settings.value.chargingSign
+        micro = settings.settings.value.currentInMicro
+    }
     val sysfs = SysfsBackend(root, settings, batteryReader::read, ::logGuard)
     val chargeController = ChargeController(
         backends = listOf(sysfs, TasmotaPlugBackend(settings, tasmota), WebhookBackend(secrets)),
@@ -115,16 +120,27 @@ class AppContainer(
     )
     val level = LevelEstimator(settings.settings.value.realLevel) { v -> settings.update { it.copy(realLevel = v) } }
 
-    /** Odczyt do pokazania i do decyzji strażnika; po drodze uczy [level]. */
-    fun readBattery(): BatteryReading =
-        batteryReader.read().also { level.update(it, settings.settings.value.peakMv, SystemClock.elapsedRealtime()) }
+    @Volatile private var cell: Pair<Long, Cell>? = null
 
-    init {
-        // Zanim strażnik po starcie na chwilę włączy ładowanie, które zafałszuje napięcie.
-        readBattery()
+    /** Pomiar na żywo; wołany przed każdym obiegiem strażnika, więc jeszcze zanim po starcie włączy on ładowanie. */
+    suspend fun probeCell() {
+        cell = CellProbe.read(root)?.let { SystemClock.elapsedRealtime() to it }
     }
 
-    val guard = BatteryGuard(::readBattery, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard, sysfs::descend)
+    /** Odczyt do pokazania i do decyzji strażnika; po drodze uczy [level]. */
+    fun readBattery(): BatteryReading {
+        val now = SystemClock.elapsedRealtime()
+        val live = cell?.takeIf { now - it.first < CELL_FRESH_MS }?.second
+        val reading = batteryReader.read().let { r -> if (live == null) r else r.copy(voltageMv = live.mv, cellMv = live.restMv) }
+        if (batteryReader.micro && !settings.settings.value.currentInMicro) settings.update { it.copy(currentInMicro = true) }
+        level.update(reading, settings.settings.value.peakMv, now)
+        return reading
+    }
+
+    val guard = BatteryGuard(::readBattery, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard) { reading, stop, mayStart ->
+        // Zacięty wskaźnik kazałby rozładowywać baterię, która jest już na progu.
+        sysfs.descend(reading.copy(percent = level.shown.value ?: reading.percent), stop, mayStart)
+    }
     val guardStatus = MutableStateFlow(GuardStatus())
     val rivals = MutableStateFlow<Set<Rival>>(emptySet())
 
@@ -196,6 +212,7 @@ class AppContainer(
     private companion object {
         /** Stały port modułu Home Assistant w Homedroidzie. */
         const val HA_PORT = 8123
+        const val CELL_FRESH_MS = 40_000L
     }
 
     suspend fun isMqttOnline(): Boolean = accounts.mqtt().let { Net.isPortOpen(it.host, it.port) }

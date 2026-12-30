@@ -150,6 +150,7 @@ class BatteryGuardService : LifecycleService() {
 
     private suspend fun runTick() {
         try {
+            app.probeCell()
             val status = app.guard.tick()
             val haOnline = app.isHaOnline()
             app.guardStatus.value = status.copy(haOnline = haOnline)
@@ -225,7 +226,7 @@ class BatteryGuardService : LifecycleService() {
         val now = System.currentTimeMillis()
         if (now - lastSampleAt < SAMPLE_MS) return
         lastSampleAt = now
-        app.db.battery().insert(BatterySample(now, percent, temperature, r.currentMa, r.charging, app.level.current))
+        app.db.battery().insert(BatterySample(now, percent, temperature, r.currentMa, r.charging, app.level.shown.value))
         app.db.battery().prune(now - HISTORY_MS)
     }
 

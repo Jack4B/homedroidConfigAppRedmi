@@ -8,7 +8,9 @@ import androidx.core.content.ContextCompat
 import kotlin.math.abs
 
 class BatteryReader(private val context: Context) {
-    @Volatile private var micro = false
+    /** Jednostka prądu rozpoznana; zapamiętana, bo zaraz po starcie 4200 µA wyglądałoby jak 4200 mA. */
+    @Volatile var micro = false
+    @Volatile private var reads = 0
 
     /** Wynik [CurrentSign.charging]. */
     @Volatile var chargingSign = 0
@@ -34,12 +36,15 @@ class BatteryReader(private val context: Context) {
             discharging = status == BatteryManager.BATTERY_STATUS_DISCHARGING,
             full = status == BatteryManager.BATTERY_STATUS_FULL,
         )
-        return CurrentSign.correct(reading, chargingSign)
+        // Małe liczby nie zdradzają jednostki; telefon, który naprawdę podaje mA, rozpoznamy po czasie.
+        val certain = micro || abs(raw.toLong()) < CurrentSign.MIN_MA || ++reads > UNIT_READS
+        return CurrentSign.correct(reading, if (certain) chargingSign else 0)
     }
 
     companion object {
         /** Żaden telefon nie pobiera 10 A, więc taka liczba to mikroampery. */
         private const val MICRO_FROM = 10_000L
+        private const val UNIT_READS = 100
 
         /**
          * Dokumentacja mówi o µA, ale część jąder zwraca mA. Małych liczb nie da się rozróżnić,

@@ -51,14 +51,16 @@ data class BatteryReading(
     val outflow: Boolean = false,
     /** Prąd baterii ze znakiem zrozumiałym dla człowieka: plus ładuje, minus rozładowuje. `null`, gdy znak jeszcze nieznany. */
     val inflowMa: Int? = null,
+    /** Napięcie bez obciążenia zmierzone na żywo przez [CellProbe]; `null` bez roota albo na innym układzie. */
+    val cellMv: Int? = null,
 ) {
     /**
      * Napięcie przeliczone na stan bez obciążenia. W przeciwieństwie do procentów pochodzi wprost z pomiaru,
      * więc zdradza licznik, który się zaciął. 0, gdy system nie podał napięcia.
      */
-    val restMv: Int get() = if (voltageMv <= 0) 0 else voltageMv - (inflowMa ?: 0) * RESISTANCE_MOHM / 1000
+    val restMv: Int get() = cellMv ?: if (voltageMv <= 0) 0 else voltageMv - (inflowMa ?: 0) * RESISTANCE_MOHM / 1000
 
-    private companion object {
+    companion object {
         /** Typowy opór wewnętrzny; begonia podaje 140 mΩ. */
         const val RESISTANCE_MOHM = 140
     }
