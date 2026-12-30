@@ -1,7 +1,9 @@
 package app.homeserver.configurator
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.BatteryManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -188,6 +190,29 @@ class ScreensTest {
         rule.waitForIdle()
         shot("battery3")
         scrollTo("Dziennik")
+    }
+
+    @Test fun `frozen gauge shows the estimated level`() {
+        val now = System.currentTimeMillis()
+        runBlocking {
+            for (i in 0..1400) container.db.battery().insert(BatterySample(now - (1400 - i) * 60_000L, 99, 27f, 3, false, if (i > 700) 83 else null))
+        }
+        val intent = Intent(Intent.ACTION_BATTERY_CHANGED)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 99).putExtra(BatteryManager.EXTRA_SCALE, 100)
+            .putExtra(BatteryManager.EXTRA_TEMPERATURE, 273).putExtra(BatteryManager.EXTRA_VOLTAGE, 4_233)
+            .putExtra(BatteryManager.EXTRA_PLUGGED, 1).putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
+        @Suppress("DEPRECATION") ApplicationProvider.getApplicationContext<TestApp>().sendStickyBroadcast(intent)
+        container.settings.update { it.copy(dryRun = true, guardEnabled = true, chargingSign = -1, peakMv = 4_471, levelTestedAt = now, rehearsedAt = now) }
+        open(Routes.BATTERY)
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("ok. 85%")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Telefon pokazuje 99%", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Wskaźnik baterii w telefonie się zaciął", substring = true).assertIsDisplayed()
+        shot("battery-frozen")
+        rule.waitUntil(5_000) { runCatching { scrollTo("Temperatura") }.isSuccess }
+        rule.onNodeWithText("z napięcia)", substring = true).assertExists()
+        shot("battery-frozen2")
+        val report = runBlocking { container.guardReport.build() }
+        assertTrue(report, "poziom: ok. 85%" in report && "99% (z napięcia ok. 85%)" in report)
     }
 
     @Test fun `result appears only in the section that was used`() {

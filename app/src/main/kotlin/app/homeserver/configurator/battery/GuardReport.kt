@@ -48,7 +48,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             val r = app.batteryReader.read()
             appendLine("${r.percent ?: "?"}%, ${r.temperature ?: "?"}°C, ${r.voltageMv} mV, ${r.currentMa} mA, zasilanie: ${yes(r.plugged)}")
             appendLine("Naprawdę: ${r.flowText()}. System twierdzi, że ładuje się: ${yes(r.charging)}, praca na baterii: ${yes(r.discharging)}, pełna: ${yes(r.full)}")
-            appendLine("Napięcie bez obciążenia: ${r.restMv} mV, najwyższe widziane: ${s.peakMv} mV, procenty zawyżone: ${yes(VoltageCheck.percentTooHigh(r, s.peakMv))}")
+            appendLine("Napięcie bez obciążenia: ${r.restMv} mV, najwyższe widziane: ${s.peakMv} mV, procenty zawyżone: ${yes(VoltageCheck.realPercent(r, s.peakMv) != null)}, poziom: ${VoltageCheck.levelText(r, s.peakMv)}")
             appendLine("Prąd podczas ładowania: ${when (app.batteryReader.chargingSign) { 1 -> "dodatni"; -1 -> "ujemny"; else -> "jeszcze nierozpoznany" }}, odpływ mimo ładowarki: ${yes(r.outflow)}")
             appendLine()
             appendLine("== JĄDRO")
@@ -73,7 +73,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             if (app.batteryReader.chargingSign != 0) appendLine("(plus ładuje, minus rozładowuje)")
             samples.takeLast(150).forEach { (sample, gap) ->
                 if (gap) appendLine("   --- przerwa w zapisach ---")
-                appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%  ${sample.temperature}°C  ${flow(sample)}  system: ${if (sample.charging) "ładuje" else "nie ładuje"}")
+                appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%${sample.realPercent?.let { " (z napięcia ok. ${VoltageCheck.rounded(it)}%)" } ?: ""}  ${sample.temperature}°C  ${flow(sample)}  system: ${if (sample.charging) "ładuje" else "nie ładuje"}")
             }
             appendLine()
             appendLine("== DZIENNIK")
@@ -113,7 +113,9 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
                 val last = out.lastOrNull()?.first
                 val gap = i > 0 && s.timestamp - samples[i - 1].timestamp > GAP_MS
                 if (gap && last != samples[i - 1]) out += samples[i - 1] to false
-                if (last == null || gap || i == samples.lastIndex || s.charging != last.charging || kotlin.math.abs(s.percent - last.percent) >= 2) {
+                if (last == null || gap || i == samples.lastIndex || s.charging != last.charging || kotlin.math.abs(s.percent - last.percent) >= 2 ||
+                    (s.realPercent == null) != (last.realPercent == null) || kotlin.math.abs(s.level - last.level) >= 5
+                ) {
                     out += s to gap
                 }
             }

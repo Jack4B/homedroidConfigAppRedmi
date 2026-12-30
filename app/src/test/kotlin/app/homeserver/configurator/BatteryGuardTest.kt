@@ -91,6 +91,24 @@ class GuardStateMachineTest {
         assertFalse("zwykłe ogniwo 4,2 V", VoltageCheck.percentTooHigh(r(4_150, 0), 4_200))
     }
 
+    @Test fun `level is estimated only when the percentage clearly lies`() {
+        fun r(percent: Int?, mv: Int, flow: Int = 0) = BatteryReading(percent, 25f, charging = false, plugged = true, voltageMv = mv, inflowMa = flow)
+        // Raport 30.12: po restarcie nadal 99%, w spoczynku 4233 mV.
+        assertEquals("ok. 85%", VoltageCheck.levelText(r(99, 4_233, -3), 4_471))
+        assertEquals("ok. 20%", VoltageCheck.levelText(r(99, 3_750), 4_471))
+        assertEquals("ok. 0%", VoltageCheck.levelText(r(99, 3_300), 4_471))
+        assertEquals("pełna", "99%", VoltageCheck.levelText(r(99, 4_390), 4_471))
+        assertEquals("drobna różnica to nie awaria", "60%", VoltageCheck.levelText(r(60, 3_900), 4_471))
+        assertEquals("ok. 40%", VoltageCheck.levelText(r(70, 3_830), 4_471))
+        assertEquals("licznik zaniżony zostaje", "30%", VoltageCheck.levelText(r(30, 4_200), 4_471))
+        assertEquals("zwykłe ogniwo", "99%", VoltageCheck.levelText(r(99, 4_000), 4_200))
+        assertEquals("bez pomiaru", "99%", VoltageCheck.levelText(r(99, 0), 4_471))
+        assertEquals("–%", VoltageCheck.levelText(null, 4_471))
+        assertEquals("–%", VoltageCheck.levelText(r(null, 4_000), 4_471))
+        val levels = (3_300..4_500).mapNotNull { VoltageCheck.realPercent(r(100, it), 4_471) }
+        assertEquals("rośnie z napięciem", levels.sorted(), levels)
+    }
+
     @Test fun `unreadable or absurd values resume charging`() {
         listOf(null to 30f, 50 to null, 180 to 30f, 50 to 300f).forEach { bad ->
             assertEquals(GuardPhase.FAILSAFE_ERROR, run(70 to 30f, bad).last())
@@ -433,6 +451,12 @@ class SysfsTest {
         assertFalse("ładuje się", RebootRescue.due(status(failing = false), null, 0, 11 * hour))
         assertFalse("dopiero co", RebootRescue.due(status(), 11 * hour - 60_000, 0, 11 * hour))
         assertFalse("restart już był", RebootRescue.due(status(), 10 * hour, 8 * hour, 11 * hour))
+        fun frozen(mv: Int, failing: Boolean = true) =
+            GuardStatus(reading = BatteryReading(99, 25f, charging = false, plugged = true, voltageMv = mv, inflowMa = 0), notCharging = failing)
+        assertTrue("procenty zacięte na 99", RebootRescue.due(frozen(3_690), 10 * hour, 0, 11 * hour))
+        assertFalse(RebootRescue.due(frozen(3_760), 10 * hour, 0, 11 * hour))
+        assertFalse("brak pomiaru", RebootRescue.due(frozen(0), 10 * hour, 0, 11 * hour))
+        assertFalse("ładuje się", RebootRescue.due(frozen(3_690, failing = false), null, 0, 11 * hour))
     }
 
     @Test fun `verdict handles both current sign conventions`() {

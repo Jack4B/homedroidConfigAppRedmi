@@ -170,9 +170,9 @@ fun BatteryScreen(vm: BatteryViewModel) {
                 ) { on ->
                     if (on && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setEnabled(context, on)
                 }
-                BatterySummary(battery, guard)
-                if (battery?.let { VoltageCheck.percentTooHigh(it, settings.peakMv) } == true) {
-                    Note("Telefon pokazuje ${battery?.percent}%, ale napięcie wskazuje, że bateria nie jest pełna. Strażnik pilnuje jej wtedy także według napięcia. Procenty zwykle poprawia ponowne uruchomienie telefonu.")
+                BatterySummary(battery, guard, settings.peakMv)
+                if (battery?.let { VoltageCheck.realPercent(it, settings.peakMv) } != null) {
+                    Note("Wskaźnik baterii w telefonie się zaciął. Strażnik pilnuje jej także według napięcia i poniżej 3,75 V (około 20%) włączy ładowanie. Nic nie musisz robić.")
                 } else if (guard.restingAbove(settings.guard.normalized().stopPercent)) {
                     Note(
                         "Telefon bierze prąd z ładowarki, a bateria odpoczywa powyżej progu. Strażnik spróbuje sam ją obniżyć do ${settings.guard.normalized().stopPercent}%. " +
@@ -227,7 +227,8 @@ fun BatteryScreen(vm: BatteryViewModel) {
                     Note("Wykres pojawi się po pierwszej minucie pracy strażnika.")
                 } else {
                     HistoryChart(
-                        "Poziom baterii", "%", h.samples.map { ChartPoint(it.timestamp, it.percent.toFloat()) }, 0f..100f, h.window,
+                        if (h.samples.any { it.realPercent != null }) "Poziom baterii (gdy wskaźnik się zaciął: z napięcia)" else "Poziom baterii", "%",
+                        h.samples.map { ChartPoint(it.timestamp, it.level.toFloat()) }, 0f..100f, h.window,
                         Palette.percent,
                         listOf(Threshold(settings.guard.stopPercent.toFloat(), "STOP"), Threshold(settings.guard.startPercent.toFloat(), "START")),
                     )
@@ -250,7 +251,7 @@ fun BatteryScreen(vm: BatteryViewModel) {
             Section("Zaawansowane") {
                 SwitchRow(
                     "Ratunkowy restart",
-                    "Poniżej ${RebootRescue.PERCENT}%, gdy ładowarka jest podłączona, a ładowanie nie wraca. Najwyżej raz na 6 godzin.",
+                    "Poniżej ${RebootRescue.PERCENT}% albo ${RebootRescue.REST_MV} mV, gdy ładowarka jest podłączona, a ładowanie nie wraca. Najwyżej raz na 6 godzin.",
                     settings.rebootRescue, vm::setRescue,
                 )
                 if (advanced) {

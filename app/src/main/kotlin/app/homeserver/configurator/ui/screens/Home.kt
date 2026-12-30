@@ -29,6 +29,7 @@ import app.homeserver.configurator.AppContainer
 import app.homeserver.configurator.battery.BatteryReading
 import app.homeserver.configurator.battery.GuardStatus
 import app.homeserver.configurator.battery.ManualOverride
+import app.homeserver.configurator.battery.VoltageCheck
 import app.homeserver.configurator.battery.flowText
 import app.homeserver.configurator.core.ActionResult
 import app.homeserver.configurator.homedroid.HomedroidState
@@ -244,7 +245,7 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
         }
         item {
             Section("Bateria telefonu") {
-                BatterySummary(battery, guard)
+                BatterySummary(battery, guard, settings.peakMv)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (guard.running) {
                         val allowed = guard.state.phase.allowsCharging
@@ -288,11 +289,12 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
 }
 
 @Composable
-fun BatterySummary(reading: BatteryReading?, guard: GuardStatus) {
-    Text("${reading?.percent ?: "–"}%", style = MaterialTheme.typography.displaySmall)
+fun BatterySummary(reading: BatteryReading?, guard: GuardStatus, peakMv: Int) {
+    Text(VoltageCheck.levelText(reading, peakMv), style = MaterialTheme.typography.displaySmall)
     if (reading?.percent == null) {
         Note("Czekam na odczyt baterii.")
     } else {
+        if (VoltageCheck.realPercent(reading, peakMv) != null) Text("Oszacowane z napięcia. Telefon pokazuje ${reading.percent}%.")
         Text("Telefon: ${reading.flowText()}")
         Note("${reading.temperature ?: "–"}°C, ${reading.voltageMv} mV")
     }

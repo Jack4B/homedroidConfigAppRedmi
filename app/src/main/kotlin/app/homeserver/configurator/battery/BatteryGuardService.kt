@@ -196,7 +196,7 @@ class BatteryGuardService : LifecycleService() {
         } else if (canNotify()) {
             manager.notify(
                 ALERT_ID,
-                builder(ALERT_CHANNEL, "Bateria ${status.reading?.percent ?: "?"}%: ${status.problem ?: "nie ładuje się"}")
+                builder(ALERT_CHANNEL, "Bateria ${level(status)}: ${status.problem ?: "nie ładuje się"}")
                     .setContentTitle("Telefon-serwer się nie ładuje")
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .build(),
@@ -210,8 +210,10 @@ class BatteryGuardService : LifecycleService() {
         val s = app.settings.settings.value
         if (!s.rebootRescue || !RebootRescue.due(status, failingSince, s.lastRescueAt, now)) return
         app.settings.update { it.copy(lastRescueAt = now) }
-        app.autoTune.reboot("Bateria ${status.reading?.percent}% i ładowanie nie wraca: uruchamiam telefon ponownie")
+        app.autoTune.reboot("Bateria ${level(status)} i ładowanie nie wraca: uruchamiam telefon ponownie")
     }
+
+    private fun level(status: GuardStatus) = VoltageCheck.levelText(status.reading, app.settings.settings.value.peakMv)
 
     private suspend fun record(status: GuardStatus) {
         val r = status.reading ?: return
@@ -223,7 +225,7 @@ class BatteryGuardService : LifecycleService() {
         val now = System.currentTimeMillis()
         if (now - lastSampleAt < SAMPLE_MS) return
         lastSampleAt = now
-        app.db.battery().insert(BatterySample(now, percent, temperature, r.currentMa, r.charging))
+        app.db.battery().insert(BatterySample(now, percent, temperature, r.currentMa, r.charging, VoltageCheck.realPercent(r, app.settings.settings.value.peakMv)))
         app.db.battery().prune(now - HISTORY_MS)
     }
 
@@ -291,7 +293,7 @@ class BatteryGuardService : LifecycleService() {
             val mode = if (settings.dryRun) "dry-run" else status.backend?.label ?: settings.backendMode.label
             val cfg = settings.guard.normalized()
             return buildString {
-                append("Bateria: ${r?.percent ?: "?"}% | ${r?.temperature?.toInt() ?: "?"}°C")
+                append("Bateria: ${VoltageCheck.levelText(r, settings.peakMv)} | ${r?.temperature?.toInt() ?: "?"}°C")
                 append(" | Tryb: $mode (${cfg.startPercent}–${cfg.stopPercent}%)")
                 append(" | HA: ${if (haOnline) "OK" else "brak"}")
                 status.problem?.let { append(" | $it") }

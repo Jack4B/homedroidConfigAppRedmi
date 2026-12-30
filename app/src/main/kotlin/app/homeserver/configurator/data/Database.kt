@@ -8,6 +8,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import app.homeserver.configurator.core.Redactor
 import app.homeserver.configurator.scan.Ecosystem
 import kotlinx.coroutines.CoroutineScope
@@ -45,7 +47,11 @@ data class BatterySample(
     val temperature: Float,
     val currentMa: Int,
     val charging: Boolean,
-)
+    /** Poziom oszacowany z napięcia, gdy [percent] wyraźnie mu przeczył. */
+    val realPercent: Int? = null,
+) {
+    val level: Int get() = realPercent ?: percent
+}
 
 @Entity(tableName = "events")
 data class EventEntity(
@@ -130,7 +136,7 @@ interface ProfileDao {
 
 @Database(
     entities = [DeviceEntity::class, BatterySample::class, EventEntity::class, ProfileEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -138,6 +144,14 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun battery(): BatteryDao
     abstract fun events(): EventDao
     abstract fun profiles(): ProfileDao
+
+    companion object {
+        val MIGRATIONS = arrayOf(
+            object : Migration(1, 2) {
+                override fun migrate(db: SupportSQLiteDatabase) = db.execSQL("ALTER TABLE battery_samples ADD COLUMN realPercent INTEGER")
+            },
+        )
+    }
 }
 
 /** Dziennik zdarzeń. Każdy wpis przechodzi przez [Redactor]; nic nie trafia do Logcata. */

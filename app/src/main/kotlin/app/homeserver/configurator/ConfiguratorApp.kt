@@ -78,7 +78,8 @@ class AppContainer(
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = SettingsStore(context)
-    val db: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "configurator.db").build()
+    val db: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "configurator.db")
+        .addMigrations(*AppDatabase.MIGRATIONS).build()
     val events = EventLog(db.events(), scope)
 
     val tasmota = TasmotaClient(secrets)

@@ -217,6 +217,8 @@ object LevelTest {
  */
 object RebootRescue {
     const val PERCENT = 20
+    /** Zacięty licznik może pokazywać 99% aż do wyłączenia telefonu; tyle ogniwo ma przy około 15%. */
+    const val REST_MV = 3_700
     const val WAIT_MS = 10 * 60_000L
     const val EVERY_MS = 6 * 3_600_000L
 
@@ -225,7 +227,7 @@ object RebootRescue {
         val reading = status.reading ?: return false
         val percent = reading.percent ?: return false
         // Bez napięcia z ładowarki restart nic nie da: to wyjęty kabel albo brak prądu.
-        return status.notCharging && reading.plugged && percent <= PERCENT &&
+        return status.notCharging && reading.plugged && (percent <= PERCENT || reading.restMv in 1..REST_MV) &&
             failingSince != null && now - failingSince >= WAIT_MS && now - lastReboot >= EVERY_MS
     }
 }

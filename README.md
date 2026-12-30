@@ -60,7 +60,7 @@ Decyzje mają stałą kolejność: błąd odczytu, bateria poniżej 35%, przegrz
 
 W trybie Auto strażnik próbuje kolejno węzła jądra, gniazdka Tasmota i webhooka HA. Po każdej próbie mierzy prąd. Kierunek prądu poznaje z historii poziomu baterii, bo status zgłaszany przez system bywa fałszywy. Gdy zanik prądu albo przełożenie kabla włączy ładowanie w trakcie pauzy, strażnik wstrzymuje je ponownie. Jeśli ładowanie nie ustało, cofa zmianę i przechodzi dalej.
 
-Węzeł jądra jest używany dopiero, gdy w teście zatrzymał ładowanie **i** je wznowił. Jeśli później zawiedzie przy wznawianiu, aplikacja go odrzuca. Przycisk „Testuj przełącznik kernela” sprawdza wszystkie od nowa. Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria nadal się nie ładuje albo jej poziom spada mimo statusu „ładuje”, strażnik wymusza ładowanie na wszystkich dostępnych sposobach i ponawia to co minutę. Po 3 minutach bez skutku pokazuje głośne powiadomienie. Gdy bateria spadnie do 20% mimo podłączonej ładowarki i 10 minut ponawiania, uruchamia telefon ponownie (najwyżej raz na 6 godzin; można to wyłączyć). Przyczynę pomaga znaleźć **Bateria → Dziennik → Wyślij raport**; raport nie zawiera haseł ani adresów.
+Węzeł jądra jest używany dopiero, gdy w teście zatrzymał ładowanie **i** je wznowił. Jeśli później zawiedzie przy wznawianiu, aplikacja go odrzuca. Przycisk „Testuj przełącznik kernela” sprawdza wszystkie od nowa. Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria nadal się nie ładuje albo jej poziom spada mimo statusu „ładuje”, strażnik wymusza ładowanie na wszystkich dostępnych sposobach i ponawia to co minutę. Po 3 minutach bez skutku pokazuje głośne powiadomienie. Gdy bateria spadnie do 20% albo 3,7 V mimo podłączonej ładowarki i 10 minut ponawiania, uruchamia telefon ponownie (najwyżej raz na 6 godzin; można to wyłączyć). Przyczynę pomaga znaleźć **Bateria → Dziennik → Wyślij raport**; raport nie zawiera haseł ani adresów.
 
 Przy pełnej baterii pomiary bywają przypadkowe, dlatego trzy rzeczy dzieją się same, już po ustawieniu:
 
@@ -69,7 +69,7 @@ Przy pełnej baterii pomiary bywają przypadkowe, dlatego trzy rzeczy dzieją si
 - **Test przy 90%.** Wszystkie przełączniki są sprawdzane drugi raz, gdy prąd jest już jednoznaczny. Pierwszeństwo ma ten, przy którym bateria podczas pauzy odpoczywa.
 - **Codzienna próba.** Raz na dobę, w trakcie pauzy i między 45% a 90%, strażnik na chwilę włącza ładowanie i sprawdza, czy prąd wraca. Gdy nie wraca, wymusza go, a w razie niepowodzenia ostrzega i powtarza próbę co godzinę.
 
-Licznik procentów potrafi się zaciąć (na `begonia` stał na 100% mimo ładowania prądem 1 A). Dlatego strażnik sprawdza też napięcie: poniżej 3,75 V bez obciążenia włącza ładowanie, cokolwiek pokazują procenty. Procenty zwykle poprawia restart telefonu.
+Licznik procentów potrafi się zaciąć (na `begonia` stał na 100% mimo ładowania prądem 1 A). Dlatego strażnik sprawdza też napięcie: poniżej 3,75 V bez obciążenia włącza ładowanie, cokolwiek pokazują procenty. Gdy procenty wyraźnie przeczą napięciu, aplikacja pokazuje poziom oszacowany z napięcia („ok. 85%”), także na wykresie i w raporcie. Restart telefonu zwykle tego nie naprawia.
 
 Ekran i raport pokazują prąd ze znakiem: plus ładuje, minus rozładowuje, bez względu na to, jak oznacza go jądro.
 
