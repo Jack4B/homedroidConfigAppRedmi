@@ -163,7 +163,7 @@ class ScreensTest {
         container.db.battery().insert(BatterySample(System.currentTimeMillis(), 37, 31f, -250, false))
         container.settings.update { it.copy(chargerPlugIp = "10.9.8.7") }
         val text = container.guardReport.build()
-        assertTrue(text, listOf("== STRAŻNIK", "== JĄDRO", "== SERWER", "37%", "webhook HA: tak", "Gniazdko Tasmota: tak").all { it in text })
+        assertTrue(text, listOf("== WNIOSKI", "== DIAGNOZA", "== GODZINA PO GODZINIE", "== STRAŻNIK", "== JĄDRO", "== SERWER", "37%", "webhook HA: tak", "Gniazdko Tasmota: tak").all { it in text })
         assertTrue(text, "tajny-webhook-123" !in text && "10.9.8.7" !in text)
     }
 
@@ -180,6 +180,9 @@ class ScreensTest {
         open(Routes.BATTERY)
         rule.onNodeWithText("Strażnik ładowania").assertIsDisplayed()
         shot("battery")
+        scrollTo("Zdiagnozuj i skopiuj raport")
+        rule.onNodeWithText("Zdiagnozuj i skopiuj raport").assertIsDisplayed()
+        shot("battery-diagnosis")
         rule.waitUntil(5_000) { runCatching { scrollTo("Temperatura") }.isSuccess }
         shot("battery2")
         scrollTo("Dotknij wykresu")

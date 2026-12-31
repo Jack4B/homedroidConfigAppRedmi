@@ -14,6 +14,7 @@ import app.homeserver.configurator.battery.BatteryReader
 import app.homeserver.configurator.battery.ChargeController
 import app.homeserver.configurator.battery.ChargeVerdict
 import app.homeserver.configurator.battery.CurrentSign
+import app.homeserver.configurator.battery.ChargeDiagnosis
 import app.homeserver.configurator.battery.GuardReport
 import app.homeserver.configurator.battery.GuardStatus
 import app.homeserver.configurator.battery.Rival
@@ -122,6 +123,9 @@ class AppContainer(
 
     @Volatile private var cell: Pair<Long, Cell>? = null
 
+    /** Ostatni pomiar na żywo, o ile nie zdążył się zestarzeć. */
+    fun liveCell(): Cell? = cell?.takeIf { SystemClock.elapsedRealtime() - it.first < CELL_FRESH_MS }?.second
+
     /** Pomiar na żywo; wołany przed każdym obiegiem strażnika, więc jeszcze zanim po starcie włączy on ładowanie. */
     suspend fun probeCell() {
         cell = CellProbe.read(root)?.let { SystemClock.elapsedRealtime() to it }
@@ -130,7 +134,7 @@ class AppContainer(
     /** Odczyt do pokazania i do decyzji strażnika; po drodze uczy [level]. */
     fun readBattery(): BatteryReading {
         val now = SystemClock.elapsedRealtime()
-        val live = cell?.takeIf { now - it.first < CELL_FRESH_MS }?.second
+        val live = liveCell()
         val reading = batteryReader.read().let { r -> if (live == null) r else r.copy(voltageMv = live.mv, cellMv = live.restMv) }
         if (batteryReader.micro && !settings.settings.value.currentInMicro) settings.update { it.copy(currentInMicro = true) }
         level.update(reading, settings.settings.value.peakMv, now)
@@ -161,6 +165,7 @@ class AppContainer(
     }
 
     val autoTune = AutoTune(context.applicationContext, this)
+    val diagnosis = ChargeDiagnosis(this)
     val guardReport = GuardReport(context.applicationContext, this)
 
     val autoSetup = AutoSetup(this)

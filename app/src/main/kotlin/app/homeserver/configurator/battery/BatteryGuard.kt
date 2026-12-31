@@ -22,6 +22,12 @@ data class GuardStatus(
         val r = reading ?: return false
         return paused && state.phase == GuardPhase.PAUSED_FULL && r.plugged && (r.percent ?: 0) > stop + 1 && abs(r.currentMa) < CurrentSign.MIN_MA
     }
+
+    /** Bateria doszła do progu i odpoczywa; bez tej informacji stały poziom wygląda jak ciągłe ładowanie. */
+    fun holding(stop: Int, level: Int?): Boolean {
+        val r = reading ?: return false
+        return paused && state.phase == GuardPhase.PAUSED_FULL && r.plugged && (level ?: r.percent ?: 100) <= stop + 2 && abs(r.currentMa) < CurrentSign.MIN_MA
+    }
 }
 
 /** Jeden obieg strażnika: odczyt → decyzja → wykonanie → kontrola skutku. */

@@ -3,7 +3,9 @@ package app.homeserver.configurator.battery
 import app.homeserver.configurator.data.SettingsStore
 import app.homeserver.configurator.root.RootExecutor
 import app.homeserver.configurator.root.shQuote
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /** Węzeł jądra sterujący ładowaniem wraz z wartościami dla obu stanów. */
@@ -88,6 +90,51 @@ class SysfsBackend(
         val script = ChargeNodes.all.joinToString("; ") { "[ -e ${it.path} ] && echo ${it.path}" } + "; true"
         val found = root.run(script).out.map { it.trim() }.toSet()
         return ChargeNodes.all.filter { it.path in found }
+    }
+
+    /** Czy przełączniki stoją na „ładuj”. Pomija te, których wartości nie da się rozpoznać. */
+    suspend fun states(): Map<String, Boolean> {
+        val script = ChargeNodes.all.joinToString("; ") { "[ -e ${it.path} ] && echo \"${it.path}=\$(cat ${it.path} 2>/dev/null)\"" } + "; true"
+        val values = root.run(script).out.filter { '=' in it }.associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
+        return ChargeNodes.all.mapNotNull { node ->
+            when (values[node.path]) {
+                node.on -> node.path to true
+                node.off -> node.path to false
+                else -> null
+            }
+        }.toMap()
+    }
+
+    /**
+     * Sam pomiar do raportu: każdy przełącznik na chwilę na STOP i z powrotem. Nie zmienia wyboru ani listy odrzuconych.
+     *
+     * @param keepPauses odtwórz na koniec zastane STOP, bo ustawił je inny program.
+     */
+    suspend fun survey(keepPauses: Boolean, measure: suspend () -> Gauge, onProgress: (String) -> Unit = {}): Pair<Gauge, List<NodeStep>> {
+        val nodes = existing()
+        val paused = if (keepPauses) states().filterValues { !it }.keys else emptySet()
+        try {
+            onProgress("Mierzę prąd przy włączonym ładowaniu…")
+            allOn()
+            delay(SURVEY_SETTLE_MS)
+            val base = measure()
+            return base to nodes.mapIndexed { i, node ->
+                onProgress("Sprawdzam ${node.path.substringAfterLast('/')} (${i + 1} z ${nodes.size}, około 25 s)…")
+                write(node, false)
+                startDeadMan()
+                delay(SURVEY_SETTLE_MS)
+                val off = measure()
+                write(node, true)
+                delay(SURVEY_SETTLE_MS)
+                NodeStep(node, off, measure())
+            }
+        } finally {
+            // Także po przerwaniu testu: telefon nie może zostać z odciętym ładowaniem.
+            withContext(NonCancellable) {
+                allOn()
+                nodes.filter { it.path in paused }.forEach { root.run("echo ${shQuote(it.off)} > ${it.path}") }
+            }
+        }
     }
 
     private suspend fun usable() = existing().filter { it.id !in settings.settings.value.badNodes }
@@ -356,6 +403,7 @@ class SysfsBackend(
 
     companion object {
         const val TEST_SECONDS = 10
+        private const val SURVEY_SETTLE_MS = 8_000L
         const val RESUME_SECONDS = 25
         const val MIN_BASE_MA = 200
         const val STEADY_SECONDS = 3

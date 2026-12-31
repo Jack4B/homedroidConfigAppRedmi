@@ -1,5 +1,6 @@
 package app.homeserver.configurator.ui.screens
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,11 +22,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.homeserver.configurator.AppContainer
+import app.homeserver.configurator.battery.BatteryGuardService
 import app.homeserver.configurator.battery.BatteryReading
 import app.homeserver.configurator.battery.GuardStatus
 import app.homeserver.configurator.battery.ManualOverride
@@ -109,7 +112,10 @@ class HomeViewModel(app: AppContainer) : BaseViewModel(app) {
         app.homedroid.disableDoze().also { refreshDoze() }
     }
 
-    fun setWatch(on: Boolean) = app.settings.update { it.copy(watchServer = on) }
+    fun setWatch(context: Context, on: Boolean) {
+        app.settings.update { it.copy(watchServer = on) }
+        BatteryGuardService.sync(context)
+    }
 
     fun restartHa() = action("Zatrzymuję Home Assistanta, to może potrwać do 1,5 minuty…", SERVER) {
         if (dryRun) ActionResult(true, "[DRY-RUN] Uruchomiono by ponownie Home Assistanta") else app.server.restartHa()
@@ -229,6 +235,7 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
         onPauseOrDispose { }
     }
     var confirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val busy by vm.busy.collectAsStateWithLifecycle()
     Page("Serwer domowy", { IconButton(onClick = openSettings) { Icon(Icons.Default.Settings, "Ustawienia") } }) {
         item {
@@ -238,16 +245,15 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
                 SwitchRow(
                     "Pilnuj serwera",
                     "Uruchamia Homedroida, gdy zniknie, i restartuje Home Assistanta, gdy przestanie odpowiadać. Wymaga roota.",
-                    settings.watchServer, vm::setWatch,
+                    settings.watchServer, { vm.setWatch(context, it) },
                 )
-                if (settings.watchServer && !settings.guardEnabled) Note("Zacznie działać po włączeniu strażnika w zakładce Bateria.")
                 OutlinedButton(onClick = { confirm = true }, enabled = busy == null && root == true) { Text("Uruchom ponownie Home Assistanta") }
                 ActionStatus(vm, SERVER)
             }
         }
         item {
             Section("Bateria telefonu") {
-                BatterySummary(battery, guard, level)
+                BatterySummary(battery, guard, level, settings.guard.normalized().stopPercent)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (guard.running) {
                         val allowed = guard.state.phase.allowsCharging
@@ -291,7 +297,7 @@ fun DashboardScreen(vm: HomeViewModel, openWizard: () -> Unit, openBattery: () -
 }
 
 @Composable
-fun BatterySummary(reading: BatteryReading?, guard: GuardStatus, level: Int?) {
+fun BatterySummary(reading: BatteryReading?, guard: GuardStatus, level: Int?, stop: Int) {
     Text(LevelEstimator.text(reading, level), style = MaterialTheme.typography.displaySmall)
     if (reading?.percent == null) {
         Note("Czekam na odczyt baterii.")
@@ -303,6 +309,6 @@ fun BatterySummary(reading: BatteryReading?, guard: GuardStatus, level: Int?) {
     StatusRow(
         "Battery Guard",
         if (guard.running) guard.problem == null else null,
-        if (guard.running) guard.problem ?: guard.state.phase.label else "wyłączony",
+        if (guard.running) guard.problem ?: if (guard.holding(stop, level)) "trzyma próg $stop%" else guard.state.phase.label else "wyłączony",
     )
 }

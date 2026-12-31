@@ -37,6 +37,7 @@ data class AppSettings(
     /** Dokończ ustawianie ładowania po najbliższym starcie telefonu. */
     val tuneAfterBoot: Boolean = false,
     val lastTune: String? = null,
+    val lastDiagnosis: String? = null,
     val rebootRescue: Boolean = true,
     val lastRescueAt: Long = 0,
     /** Pilnuj Homedroida i Home Assistanta. */

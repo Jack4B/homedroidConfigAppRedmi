@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.homeserver.configurator.battery.BatteryGuardService
+import app.homeserver.configurator.battery.Mode
 import app.homeserver.configurator.ui.AppRoot
 import app.homeserver.configurator.ui.AppTheme
 
@@ -25,7 +26,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(transparent), SystemBarStyle.dark(transparent))
         if (savedInstanceState == null) handle(intent)
         // Strażnik mógł zostać ubity razem z procesem; otwarcie aplikacji go przywraca.
-        if (container.settings.settings.value.guardEnabled) BatteryGuardService.sync(this)
+        if (Mode.of(container.settings.settings.value) != Mode.OFF) BatteryGuardService.sync(this)
         setContent {
             AppTheme {
                 AppRoot(container)

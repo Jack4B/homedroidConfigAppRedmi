@@ -63,6 +63,7 @@ import kotlin.math.roundToInt
 private const val TUNE = "tune"
 private const val KERNEL = "kernel"
 private const val LOG = "log"
+private const val DIAGNOSE = "diagnose"
 
 data class History(val window: LongRange, val samples: List<BatterySample>)
 
@@ -115,6 +116,20 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
     }
 
     fun report(context: android.content.Context) = action("Zbieram dane o ładowaniu…", LOG) {
+        share(context)
+        ActionResult(true, "Raport jest też w schowku")
+    }
+
+    /** Pomiar i od razu gotowy raport, żeby nie trzeba było pamiętać o drugim przycisku. */
+    fun diagnose(context: android.content.Context) = action("Zaczynam diagnozę…", DIAGNOSE) { progress ->
+        val result = app.diagnosis.run(progress)
+        if (!result.ok && app.settings.settings.value.lastDiagnosis == null) return@action result
+        progress("Zbieram raport…")
+        share(context)
+        ActionResult(result.ok, "${result.message}\n→ Cały raport jest w schowku. Wklej go w rozmowie")
+    }
+
+    private suspend fun share(context: android.content.Context) {
         val text = app.guardReport.build()
         val send = Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_SUBJECT, "Raport strażnika baterii").putExtra(Intent.EXTRA_TEXT, text)
@@ -122,7 +137,6 @@ class BatteryViewModel(app: AppContainer) : BaseViewModel(app) {
             copy(context, text, sensitive = false)
             context.startActivity(Intent.createChooser(send, "Wyślij raport").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-        ActionResult(true, "Raport jest też w schowku")
     }
 
     val rivals = app.rivals
@@ -171,7 +185,11 @@ fun BatteryScreen(vm: BatteryViewModel) {
                 ) { on ->
                     if (on && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setEnabled(context, on)
                 }
-                BatterySummary(battery, guard, level)
+                val stop = settings.guard.normalized().stopPercent
+                BatterySummary(battery, guard, level, stop)
+                if (guard.holding(stop, level)) {
+                    Note("Bateria doszła do progu i odpoczywa, a telefon działa prosto z ładowarki. Poziom będzie teraz stał w miejscu i tak ma być.")
+                }
                 if (level != null) {
                     Note("Wskaźnik baterii w telefonie się zaciął. Strażnik mierzy ją sam i przy niskim napięciu (około 20%) zawsze włączy ładowanie.")
                 } else if (guard.restingAbove(settings.guard.normalized().stopPercent)) {
@@ -190,6 +208,13 @@ fun BatteryScreen(vm: BatteryViewModel) {
                         FilterChip(settings.manualOverride == o, { vm.setOverride(o) }, { Text(o.label) }, enabled = settings.guardEnabled)
                     }
                 }
+            }
+        }
+        item {
+            Section("Diagnoza") {
+                Note("Mierzy, czy bateria naprawdę się ładuje, i czy steruje tym inny program. Niczego nie ustawia. Podłącz ładowarkę i nie wychodź z tego ekranu, potrwa około 2 minut.")
+                Button(onClick = { vm.diagnose(context) }, enabled = idle) { Text("Zdiagnozuj i skopiuj raport") }
+                ActionStatus(vm, DIAGNOSE)
             }
         }
         item {

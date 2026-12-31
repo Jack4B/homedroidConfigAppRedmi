@@ -49,6 +49,11 @@ data class BatterySample(
     val charging: Boolean,
     /** Poziom oszacowany z napięcia, gdy [percent] wyraźnie mu przeczył. */
     val realPercent: Int? = null,
+    /** Prąd i napięcie z [app.homeserver.configurator.battery.CellProbe]; plus ładuje. `null` bez roota albo na innym układzie. */
+    val liveMa: Int? = null,
+    val restMv: Int? = null,
+    /** Co robił wtedy strażnik; `null`, gdy był wyłączony. */
+    val phase: String? = null,
 ) {
     val level: Int get() = realPercent ?: percent
 }
@@ -136,7 +141,7 @@ interface ProfileDao {
 
 @Database(
     entities = [DeviceEntity::class, BatterySample::class, EventEntity::class, ProfileEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -149,6 +154,10 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATIONS = arrayOf(
             object : Migration(1, 2) {
                 override fun migrate(db: SupportSQLiteDatabase) = db.execSQL("ALTER TABLE battery_samples ADD COLUMN realPercent INTEGER")
+            },
+            object : Migration(2, 3) {
+                override fun migrate(db: SupportSQLiteDatabase) =
+                    listOf("liveMa INTEGER", "restMv INTEGER", "phase TEXT").forEach { db.execSQL("ALTER TABLE battery_samples ADD COLUMN $it") }
             },
         )
     }

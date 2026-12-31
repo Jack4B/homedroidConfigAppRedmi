@@ -68,7 +68,7 @@ class SettingsViewModel(app: AppContainer) : BaseViewModel(app) {
         // Węzeł jądra i nazwa pakietu opisują konkretny telefon; po przeniesieniu trzeba je ustalić od nowa.
         app.settings.update { old ->
             payload.settings.copy(
-                sysfsNode = old.sysfsNode, badNodes = old.badNodes, nodeTest = old.nodeTest, tuneAfterBoot = false, lastTune = old.lastTune, lastRescueAt = old.lastRescueAt,
+                sysfsNode = old.sysfsNode, badNodes = old.badNodes, nodeTest = old.nodeTest, tuneAfterBoot = false, lastTune = old.lastTune, lastDiagnosis = old.lastDiagnosis, lastRescueAt = old.lastRescueAt,
                 homedroidPackage = old.homedroidPackage, haVersion = old.haVersion, guard = payload.settings.guard.normalized(),
             )
         }

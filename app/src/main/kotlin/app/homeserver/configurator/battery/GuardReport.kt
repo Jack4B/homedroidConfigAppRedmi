@@ -29,6 +29,15 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("Aplikacja ${BuildConfig.VERSION_NAME}, ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE}")
             appendLine("Telefon działa od: ${time.format(Date(now - SystemClock.elapsedRealtime()))}")
             appendLine()
+            val history = app.db.battery().since(now - 48 * 3_600_000L)
+            val sign = app.batteryReader.chargingSign
+            appendLine("== WNIOSKI (ostatnie 12 godzin)")
+            ChargeInsight.history(history.filter { it.timestamp >= now - 12 * 3_600_000L }, sign, cfg.stopPercent).forEach(::appendLine)
+            if (s.guardEnabled && s.manualOverride != ManualOverride.AUTO) appendLine("! Ręcznie ustawione „${s.manualOverride.label}”, więc progi nie działają")
+            appendLine()
+            appendLine("== DIAGNOZA PRZEŁĄCZNIKÓW")
+            appendLine(s.lastDiagnosis ?: "jeszcze nie uruchomiono")
+            appendLine()
             appendLine("== STRAŻNIK")
             appendLine("Włączony: ${yes(s.guardEnabled)}, pętla działa: ${yes(status.running)}, próba na sucho: ${yes(s.dryRun)}")
             appendLine("Progi: ${cfg.startPercent}-${cfg.stopPercent}%, limit ${cfg.maxTemp}°C, wznowienie ${cfg.resumeTemp}°C, ręcznie: ${s.manualOverride.label}")
@@ -57,7 +66,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine(if (rooted) app.root.run(SCRIPT).out.joinToString("\n").ifBlank { "brak odpowiedzi" } else "brak roota, nie można odczytać")
             appendLine()
             appendLine("== SERWER")
-            appendLine("Pilnowanie: ${yes(s.watchServer && s.guardEnabled && !s.dryRun)}, Mosquitto odpowiada: ${yes(app.isMqttOnline())}")
+            appendLine("Pilnowanie: ${yes(s.watchServer && !s.dryRun)}, Mosquitto odpowiada: ${yes(app.isMqttOnline())}")
             val server = app.server.probe()
             if (server == null) {
                 appendLine("brak roota albo Homedroida w tym telefonie")
@@ -69,21 +78,23 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("== INNE PROGRAMY OD ŁADOWANIA")
             if (rooted) appendLine(app.root.run(Rivals.SCRIPT).out.joinToString("\n").ifBlank { "nie znaleziono" })
             appendLine()
-            val history = app.db.battery().since(now - 48 * 3_600_000L)
+            appendLine("== GODZINA PO GODZINIE (ostatnie 48 godz.)")
+            ChargeInsight.hourly(history, sign).ifEmpty { listOf("brak zapisów") }.forEach(::appendLine)
+            appendLine()
             appendLine("== OSTATNIE 3 GODZINY (średnio co 10 minut)")
             averages(history.filter { it.timestamp >= now - 3 * 3_600_000L }).forEach { appendLine("${time.format(Date(it.timestamp))}  ${it.level}%  ${flow(it)}  ${it.temperature}°C") }
             appendLine()
-            appendLine("== POZIOM BATERII (ostatnie 48 godz.)")
+            appendLine("== ZMIANY STANU (ostatnie 48 godz.)")
             val samples = condense(history)
             if (samples.isEmpty()) appendLine("brak zapisów")
             if (app.batteryReader.chargingSign != 0) appendLine("(plus ładuje, minus rozładowuje)")
-            samples.takeLast(150).forEach { (sample, gap) ->
+            samples.takeLast(50).forEach { (sample, gap) ->
                 if (gap) appendLine("   --- przerwa w zapisach ---")
                 appendLine("${time.format(Date(sample.timestamp))}  ${sample.percent}%${sample.realPercent?.let { " (naprawdę ok. $it%)" } ?: ""}  ${sample.temperature}°C  ${flow(sample)}  system: ${if (sample.charging) "ładuje" else "nie ładuje"}")
             }
             appendLine()
             appendLine("== DZIENNIK")
-            app.db.events().recent(1_000).filter { it.tag in TAGS }.take(150).asReversed().forEach {
+            app.db.events().recent(1_000).filter { it.tag in TAGS }.take(100).asReversed().forEach {
                 appendLine("${time.format(Date(it.timestamp))} ${if (it.error) "[błąd] " else ""}${it.message}")
             }
         }
@@ -91,7 +102,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
     }
 
     private fun flow(sample: BatterySample) =
-        CurrentSign.inflow(sample.currentMa, app.batteryReader.chargingSign).let { if (it != null && it > 0) "+$it mA" else "${it ?: sample.currentMa} mA" }
+        ChargeInsight.flow(sample, app.batteryReader.chargingSign).let { if (it != null && it > 0) "+$it mA" else "${it ?: sample.currentMa} mA" }
 
     private fun yes(value: Boolean) = if (value) "tak" else "nie"
 
@@ -102,7 +113,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
         Build.VERSION.SDK_INT >= 28 && context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
 
     companion object {
-        private val TAGS = setOf("Serwer", "Battery Guard", "Test jądra", SelfUpdater.TAG, AutoTune.TAG, "Tasmota")
+        private val TAGS = setOf("Serwer", "Battery Guard", "Test jądra", BatteryGuardService.OBSERVED, SelfUpdater.TAG, AutoTune.TAG, "Tasmota")
         private const val GAP_MS = 10 * 60_000L
 
         /** Tylko odczyt. Numer seryjny baterii jest pomijany; moduły Magiska mogą same sterować ładowaniem. */
@@ -115,7 +126,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
         /** Prąd uśredniony, bo pojedynczy zapis bywa przypadkowy; poziom z końca każdego odcinka. */
         fun averages(samples: List<BatterySample>, stepMs: Long = 10 * 60_000L): List<BatterySample> =
             samples.groupBy { it.timestamp / stepMs }.values.map { part ->
-                part.last().copy(currentMa = part.map { it.currentMa }.average().toInt())
+                part.last().copy(currentMa = part.map { it.currentMa }.average().toInt(), liveMa = part.mapNotNull { it.liveMa }.takeIf { it.isNotEmpty() }?.average()?.toInt())
             }
 
         /** Zostawia zmiany o co najmniej 2 punkty, zmiany stanu ładowania i brzegi przerw w zapisach. */

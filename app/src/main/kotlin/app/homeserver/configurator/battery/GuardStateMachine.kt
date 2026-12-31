@@ -31,6 +31,17 @@ enum class GuardPhase(val allowsCharging: Boolean, val label: String) {
     FAILSAFE_CRITICAL(true, "failsafe: krytycznie niska bateria"),
     FAILSAFE_VOLTAGE(true, "failsafe: napięcie niskie mimo wysokich procentów"),
     FAILSAFE_ERROR(true, "failsafe: błąd odczytu baterii"),
+    ;
+
+    /** Do historii i raportu, gdzie liczy się miejsce. */
+    val short: String get() = when (this) {
+        CHARGING -> "ładowanie"
+        PAUSED_FULL -> "pauza"
+        PAUSED_HOT -> "za gorąco"
+        MANUAL_CHARGE -> "ręcznie ładuj"
+        MANUAL_PAUSE -> "ręcznie stop"
+        else -> "awaryjnie"
+    }
 }
 
 /** @property wantsCharge pamięć histerezy; przetrwa pauzę termiczną. */

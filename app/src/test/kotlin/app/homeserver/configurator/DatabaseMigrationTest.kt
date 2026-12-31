@@ -27,7 +27,7 @@ class DatabaseMigrationTest {
             db.version = 1
         }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, "stara.db").addMigrations(*AppDatabase.MIGRATIONS).build()
-        val new = BatterySample(2_000, 99, 27f, 0, false, realPercent = 83)
+        val new = BatterySample(2_000, 99, 27f, 0, false, realPercent = 83, liveMa = -12, restMv = 4_250, phase = "pauza")
         db.battery().insert(new)
         assertEquals(listOf(BatterySample(1_000, 99, 27.3f, -3, false), new), db.battery().since(0))
         assertEquals("wpis", db.events().recent(5).single().message)

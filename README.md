@@ -60,7 +60,7 @@ Decyzje mają stałą kolejność: błąd odczytu, bateria poniżej 35%, przegrz
 
 W trybie Auto strażnik próbuje kolejno węzła jądra, gniazdka Tasmota i webhooka HA. Po każdej próbie mierzy prąd. Kierunek prądu poznaje z historii poziomu baterii, bo status zgłaszany przez system bywa fałszywy. Gdy zanik prądu albo przełożenie kabla włączy ładowanie w trakcie pauzy, strażnik wstrzymuje je ponownie. Jeśli ładowanie nie ustało, cofa zmianę i przechodzi dalej.
 
-Węzeł jądra jest używany dopiero, gdy w teście zatrzymał ładowanie **i** je wznowił. Jeśli później zawiedzie przy wznawianiu, aplikacja go odrzuca. Przycisk „Testuj przełącznik kernela” sprawdza wszystkie od nowa. Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria nadal się nie ładuje albo jej poziom spada mimo statusu „ładuje”, strażnik wymusza ładowanie na wszystkich dostępnych sposobach i ponawia to co minutę. Po 3 minutach bez skutku pokazuje głośne powiadomienie. Gdy bateria spadnie do 20% albo 3,7 V mimo podłączonej ładowarki i 10 minut ponawiania, uruchamia telefon ponownie (najwyżej raz na 6 godzin; można to wyłączyć). Przyczynę pomaga znaleźć **Bateria → Dziennik → Wyślij raport**; raport nie zawiera haseł ani adresów.
+Węzeł jądra jest używany dopiero, gdy w teście zatrzymał ładowanie **i** je wznowił. Jeśli później zawiedzie przy wznawianiu, aplikacja go odrzuca. Przycisk „Testuj przełącznik kernela” sprawdza wszystkie od nowa. Wznowienie też jest sprawdzane pomiarem. Jeśli po około 30 sekundach bateria nadal się nie ładuje albo jej poziom spada mimo statusu „ładuje”, strażnik wymusza ładowanie na wszystkich dostępnych sposobach i ponawia to co minutę. Po 3 minutach bez skutku pokazuje głośne powiadomienie. Gdy bateria spadnie do 20% albo 3,7 V mimo podłączonej ładowarki i 10 minut ponawiania, uruchamia telefon ponownie (najwyżej raz na 6 godzin; można to wyłączyć). Przyczynę pomaga znaleźć **Bateria → Diagnoza → Zdiagnozuj i skopiuj raport**: przez około 2 minuty mierzy prąd przy każdym przełączniku, zostawia je tak, jak je zastała, i porównuje poziom z prądem z ostatnich 12 godzin. Sam raport, bez pomiarów, daje **Dziennik → Wyślij raport**; raport nie zawiera haseł ani adresów.
 
 Przy pełnej baterii pomiary bywają przypadkowe, dlatego trzy rzeczy dzieją się same, już po ustawieniu:
 
@@ -79,7 +79,7 @@ Moduł **ACC** w Magisku i „Kontrola ładowania” w LineageOS też sterują �
 
 ## Pilnowanie serwera
 
-Przełącznik „Pilnuj serwera” na ekranie Start działa razem ze strażnikiem baterii i wymaga roota. Co minutę sprawdza trzy rzeczy:
+Przełącznik „Pilnuj serwera” na ekranie Start działa także przy wyłączonym strażniku baterii i wymaga roota. Bez strażnika aplikacja nie steruje ładowaniem, tylko zapisuje poziom, prąd i zmiany przełączników zrobione przez inny program. Co minutę sprawdza trzy rzeczy:
 
 - **Homedroid zniknął** na 3 minuty: aplikacja uruchamia go ponownie.
 - **Home Assistant milczy** przez 10 minut (30 minut przy pierwszym starcie): aplikacja kończy jego proces, a Homedroid uruchamia nowy. Najwyżej raz na godzinę.
