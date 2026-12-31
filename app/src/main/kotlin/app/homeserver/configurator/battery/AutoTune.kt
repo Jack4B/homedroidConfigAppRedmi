@@ -225,7 +225,7 @@ object RebootRescue {
     /** @param failingSince od kiedy strażnik bezskutecznie ponawia ładowanie; `null`, gdy wszystko działa. */
     fun due(status: GuardStatus, failingSince: Long?, lastReboot: Long, now: Long): Boolean {
         val reading = status.reading ?: return false
-        val percent = reading.percent ?: return false
+        val percent = status.level ?: return false
         // Bez napięcia z ładowarki restart nic nie da: to wyjęty kabel albo brak prądu.
         return status.notCharging && reading.plugged && (percent <= PERCENT || reading.restMv in 1..REST_MV) &&
             failingSince != null && now - failingSince >= WAIT_MS && now - lastReboot >= EVERY_MS

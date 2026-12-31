@@ -159,6 +159,58 @@ class ChargeControllerTest {
     private var settings = AppSettings()
     private val guard = BatteryGuard({ phone.reading }, controller, { settings }, {}, { _, _ -> })
 
+    @Test fun `frozen gauge does not hide the measured level`() = runTest {
+        phone.percent = 97
+        var measured: Int? = 85
+        var inflow = 0
+        var descended: Int? = null
+        val guard = BatteryGuard(
+            { phone.reading.copy(inflowMa = if (phone.cut.isEmpty()) inflow else 0) }, controller, { settings }, {}, { _, _ -> },
+            measured = { measured }, descend = { r, _, _ -> descended = r.percent },
+        )
+        guard.tick().let {
+            assertEquals(GuardPhase.PAUSED_FULL, it.state.phase)
+            assertEquals("ekran nadal zna wskazanie telefonu", 97, it.reading?.percent)
+            assertEquals(85, it.level)
+        }
+        assertEquals(85, descended)
+        measured = 60
+        assertEquals("między progami nic się nie zmienia", GuardPhase.PAUSED_FULL, guard.tick().state.phase)
+
+        // Przełożony kabel włącza ładowanie, a procenty telefonu stoją.
+        phone.cut.clear()
+        inflow = 900
+        repeat(2) { guard.tick() }
+        assertTrue(phone.cut.isNotEmpty())
+
+        measured = 40
+        guard.tick().let { assertTrue(it.state.phase.allowsCharging && !it.paused) }
+        measured = 30
+        assertEquals(GuardPhase.FAILSAFE_CRITICAL, guard.tick().state.phase)
+        measured = null
+        assertEquals("sprawny wskaźnik ma pierwszeństwo", 97, guard.tick().level)
+    }
+
+    @Test fun `corrected estimate is not a draining battery`() = runTest {
+        phone.percent = 97
+        var measured: Int? = 70
+        val guard = BatteryGuard({ phone.reading.copy(inflowMa = 800) }, controller, { settings }, {}, { _, _ -> }, measured = { measured })
+        guard.tick()
+        measured = 65
+        repeat(3) { assertFalse(guard.tick().notCharging) }
+        assertEquals(0, sysfs.forced)
+    }
+
+    @Test fun `stuck charging is noticed although the phone shows almost full`() = runTest {
+        phone.percent = 97
+        val guard = BatteryGuard(
+            { phone.reading.copy(charging = false, inflowMa = 0) }, controller, { settings }, {}, { _, _ -> }, measured = { 38 },
+        )
+        repeat(12) { guard.tick() }
+        assertTrue(guard.tick().notCharging)
+        assertTrue(sysfs.forced > 0)
+    }
+
     @Test fun `rehearsal proves that charging returns and the pause comes back`() = runTest {
         assertEquals("bez pauzy nie ma czego sprawdzać", null, guard.rehearse())
         assertTrue(guard.tick().paused)

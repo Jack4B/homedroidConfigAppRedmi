@@ -154,6 +154,8 @@ class ChargeDiagnosis(private val app: AppContainer) {
         // Własną pauzę strażnik założy ponownie sam; cudzą trzeba odtworzyć.
         if (s.guardEnabled) app.guard.shutdown()
         val (base, steps) = app.guard.exclusive { app.sysfs.survey(keepPauses = !s.guardEnabled, measure = ::gauge, onProgress = progress) }
+        // Od razu z powrotem na pauzę, żeby raport pokazał zwykły stan, a nie skutek testu.
+        if (s.guardEnabled) app.guardStatus.value = app.guard.tick().copy(haOnline = app.guardStatus.value.haOnline)
         lines += "Ładowanie włączone: $base"
         steps.forEach {
             lines += "${it.node.path.substringAfterLast('/')} STOP: ${it.off}"

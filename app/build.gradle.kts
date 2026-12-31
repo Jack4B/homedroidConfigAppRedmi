@@ -19,8 +19,8 @@ android {
         applicationId = "app.homeserver.configurator"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.4.5"
+        versionCode = 18
+        versionName = "1.4.6"
         ndk { abiFilters += "arm64-v8a" }
         // Repozytorium, z którego aplikacja pobiera własne aktualizacje.
         buildConfigField("String", "UPDATE_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: "Jack4B/homedroidConfigAppRedmi"}\"")

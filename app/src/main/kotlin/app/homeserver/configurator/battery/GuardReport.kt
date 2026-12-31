@@ -41,7 +41,7 @@ class GuardReport(private val context: Context, private val app: AppContainer) {
             appendLine("== STRAŻNIK")
             appendLine("Włączony: ${yes(s.guardEnabled)}, pętla działa: ${yes(status.running)}, próba na sucho: ${yes(s.dryRun)}")
             appendLine("Progi: ${cfg.startPercent}-${cfg.stopPercent}%, limit ${cfg.maxTemp}°C, wznowienie ${cfg.resumeTemp}°C, ręcznie: ${s.manualOverride.label}")
-            appendLine("Faza: ${status.state.phase.label}, wstrzymane: ${yes(status.paused)}, problem: ${status.problem ?: "brak"}")
+            appendLine("Faza: ${status.state.phase.label} według poziomu ${status.level ?: "?"}%, wstrzymane: ${yes(status.paused)}, problem: ${status.problem ?: "brak"}")
             appendLine("Tryb: ${s.backendMode.label}, czynny sposób: ${status.backend?.label ?: "brak"}")
             appendLine("Węzeł jądra: ${s.sysfsNode ?: "niepotwierdzony"}, odrzucone: ${s.badNodes.ifEmpty { setOf("brak") }.joinToString()}")
             appendLine("Gniazdko Tasmota: ${yes(s.chargerPlugIp != null)}, webhook HA: ${yes(app.secrets.get("ha.webhook") != null)}")

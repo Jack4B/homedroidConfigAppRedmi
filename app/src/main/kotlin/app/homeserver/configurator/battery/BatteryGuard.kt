@@ -16,6 +16,8 @@ data class GuardStatus(
     val problem: String? = null,
     /** Ładowanie jest dozwolone, a mimo ponawiania bateria nadal się nie ładuje. */
     val notCharging: Boolean = false,
+    /** Poziom, według którego strażnik zdecydował: zmierzony, a gdy wskaźnik telefonu działa, to z telefonu. */
+    val level: Int? = reading?.percent,
 ) {
     /** Pauza działa, telefon stoi na ładowarce, a prąd baterii jest zerowy: poziom sam nie spadnie do progu [stop]. */
     fun restingAbove(stop: Int): Boolean {
@@ -37,6 +39,8 @@ class BatteryGuard(
     private val settings: () -> AppSettings,
     private val onPausedTick: suspend () -> Unit,
     private val log: (String, Boolean) -> Unit,
+    /** Poziom zmierzony z baterii; `null`, gdy procentom telefonu można wierzyć. */
+    private val measured: () -> Int? = { null },
     /** Sprowadza baterię do progu STOP, gdy podczas pauzy telefon żyje z ładowarki. */
     private val descend: suspend (reading: BatteryReading, stop: Int, mayStart: Boolean) -> Unit = { _, _, _ -> },
 ) {
@@ -56,6 +60,7 @@ class BatteryGuard(
     private var drainingFrom: Int? = null
     private var awaitingCurrent = false
     private var alarm = false
+    private var estimated = false
     /** Codzienna próba nie przywróciła ładowania; gaśnie, gdy prąd znowu popłynie. */
     private var rehearsalFailed = false
 
@@ -65,12 +70,16 @@ class BatteryGuard(
             // Po starcie/restarcie nie wiemy, w jakim stanie zostawiono sprzęt: najpierw ładowanie.
             startNeeded = !cfg.dryRun && !controller.resume(everything = true)
         }
-        val reading = try {
+        val phone = try {
             read()
         } catch (e: RuntimeException) {
             log("Odczyt baterii nieudany: ${e.javaClass.simpleName}", true)
             BatteryReading(null, null, charging = false, plugged = false)
         }
+        // Zacięty wskaźnik pokazuje 97% także przy 40%, więc progi muszą patrzeć na poziom zmierzony.
+        val real = if (phone.percent == null) null else measured()
+        val reading = if (real == null) phone else phone.copy(percent = real)
+        estimated = real != null
         if (rehearsalFailed && flowsIn(reading)) rehearsalFailed = false
         val previous = state.phase
         state = GuardStateMachine.next(state, reading, cfg.guard.normalized(), cfg.manualOverride)
@@ -90,7 +99,7 @@ class BatteryGuard(
         } else {
             hold(reading, cfg)
         }
-        GuardStatus(true, state, reading, controller.active, paused, problem = problem, notCharging = alarm || rehearsalFailed)
+        GuardStatus(true, state, phone, controller.active, paused, problem = problem, notCharging = alarm || rehearsalFailed, level = reading.percent)
     }
 
     private suspend fun allow(reading: BatteryReading) {
@@ -133,7 +142,8 @@ class BatteryGuard(
     private suspend fun observe(reading: BatteryReading): Boolean {
         val percent = reading.percent
         // Zacięty licznik pokazuje „pełną” także wtedy, gdy trzeba pilnować ładowania.
-        if (percent != null && percent >= FULL_PERCENT && state.phase != GuardPhase.FAILSAFE_VOLTAGE) {
+        val full = percent != null && (percent >= FULL_PERCENT || (estimated && reading.full && percent >= NEARLY_FULL_PERCENT))
+        if (full && state.phase != GuardPhase.FAILSAFE_VOLTAGE) {
             resetResumeCheck()
             return false
         }
@@ -141,7 +151,8 @@ class BatteryGuard(
         val rising = peak?.let { percent != null && percent > it } == true
         val top = maxOf(peak ?: 0, percent ?: 0)
         peak = top
-        val falling = percent != null && reading.charging && percent <= top - DRAIN_PERCENT
+        // Poziom zmierzony bywa korygowany skokiem w dół; odpływ zdradza wtedy sam prąd.
+        val falling = !estimated && percent != null && reading.charging && percent <= top - DRAIN_PERCENT
         if (falling) {
             log("Poziom spadł z $top% do $percent%, choć system zgłasza ładowanie; wymuszam", true)
             controller.resume(everything = true, force = true)
@@ -154,7 +165,7 @@ class BatteryGuard(
         val idle = !reading.charging || outflowTicks >= OUTFLOW_TICKS
         idleTicks = if (idle) idleTicks + 1 else 0
         // Spadek bez statusu ładowania obsługuje licznik obiegów, a nie wykrywanie fałszywego statusu.
-        if (idle) peak = percent
+        if (idle || estimated) peak = percent
         return idle
     }
 
@@ -183,7 +194,9 @@ class BatteryGuard(
         // ładowaniu bywa podobny, dlatego po wstrzymaniu liczy się tylko rosnący poziom.
         val percent = reading.percent ?: 0
         // „Pełna” znaczy, że telefon nadal stoi na ładowarce; strażnik ma go wtedy rozładować do progu.
-        val flowing = reading.full || (reading.charging && (!paused || percent > pausedLevel))
+        // Zacięte procenty nie wzrosną nigdy, a poziom zmierzony drga; wtedy rozstrzyga sam prąd.
+        val back = if (estimated) reading.inflowMa?.let { it >= CurrentSign.MIN_MA } == true else percent > pausedLevel
+        val flowing = reading.full || (reading.charging && (!paused || back))
         if (paused) pausedLevel = minOf(pausedLevel, percent)
         if (paused && flowing) {
             // Ponowne podłączenie kabla potrafi zresetować węzeł jądra.
@@ -269,6 +282,8 @@ class BatteryGuard(
         const val DRAIN_PERCENT = 2
         /** Powyżej tego poziomu ładowarka sama kończy pracę. */
         const val FULL_PERCENT = 95
+        /** Poziom zmierzony ma kilka procent błędu, więc przy statusie „pełna” wystarczy tyle. */
+        const val NEARLY_FULL_PERCENT = 90
         const val REHEARSAL_SECONDS = 45
         const val REHEARSAL_PROBLEM = "Próba ładowania nie powiodła się. Sprawdź ładowarkę i kabel"
     }

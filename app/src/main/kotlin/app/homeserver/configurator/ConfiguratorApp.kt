@@ -141,10 +141,9 @@ class AppContainer(
         return reading
     }
 
-    val guard = BatteryGuard(::readBattery, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard) { reading, stop, mayStart ->
-        // Zacięty wskaźnik kazałby rozładowywać baterię, która jest już na progu.
-        sysfs.descend(reading.copy(percent = level.shown.value ?: reading.percent), stop, mayStart)
-    }
+    val guard = BatteryGuard(
+        ::readBattery, chargeController, { settings.settings.value }, sysfs::heartbeat, ::logGuard, measured = level.shown::value, descend = sysfs::descend,
+    )
     val guardStatus = MutableStateFlow(GuardStatus())
     val rivals = MutableStateFlow<Set<Rival>>(emptySet())
 
